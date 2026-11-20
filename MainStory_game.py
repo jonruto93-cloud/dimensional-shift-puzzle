@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Callable, Protocol
 import pygame
 
 
@@ -11,12 +11,10 @@ import pygame
 # ==============================================================================
 WIDTH, HEIGHT = 1280, 720
 FPS = 60
-START_FULLSCREEN = True  # 시작 시 전체화면 여부 (False로 바꾸면 창모드로 시작)
-DEFAULT_FLOOR_Y = int(HEIGHT * 0.72)  # 720 기준 518px
-MOVE_SPEED = 260.0  # 초당 픽셀 이동 속도
+START_FULLSCREEN = True
+DEFAULT_FLOOR_Y = int(HEIGHT * 0.72)  # 518px
+MOVE_SPEED = 260.0
 
-# 테스트용 스프라이트 시트 규격 (Walk.png: 1280x128, 10프레임 -> 128x128)
-# [맵/에셋 담당] 외부 캐릭터 시트 교체 시 프레임 크기와 배율을 여기에 맞춤
 FRAME_W = 128
 FRAME_H = 128
 SCALE = 2.0
@@ -25,35 +23,30 @@ ASSET_DIR = Path(__file__).resolve().parent / "assets" / "Gangsters_1"
 
 
 def apply_display_mode(fullscreen: bool) -> pygame.Surface:
-    """전체화면 또는 창모드(1280x720)로 디스플레이를 설정하고 화면 Surface를 반환합니다."""
     if fullscreen:
         return pygame.display.set_mode((WIDTH, HEIGHT), pygame.FULLSCREEN)
     return pygame.display.set_mode((WIDTH, HEIGHT))
 
 
 # ==============================================================================
-# [추리 본편 ↔ 퍼즐 모듈 인터페이스 계약]
-# - 추리 본편과 초지능 퍼즐 모듈이 주고받는 데이터 형식
+# [퍼즐 모듈 인터페이스 계약]
 # ==============================================================================
 @dataclass
 class PuzzleTrigger:
-    """오브젝트 조사 완료 후 초지능 퍼즐로 넘어갈지 결정하는 설정 데이터."""
-    puzzle_id: str                        # 실행할 퍼즐 시나리오/문제 ID (예: "puzzle_01")
-    required_clues: list[str] = field(default_factory=list)  # 퍼즐 진입 전 필요한 선행 단서 ID
-    reward_clue_id: str | None = None     # 퍼즐 클리어 시 획득할 핵심 단서 ID
+    puzzle_id: str
+    required_clues: list[str] = field(default_factory=list)
+    reward_clue_id: str | None = None
 
 
 @dataclass
 class PuzzleResult:
-    """퍼즐 모듈 종료 후 본편(ExplorationScene)으로 반환하는 결과 데이터."""
     puzzle_id: str
-    cleared: bool                         # 퍼즐 해결 성공 여부
-    unlocked_clues: list[str] = field(default_factory=list)  # 새로 해금된 단서 ID 목록
-    note: str = ""                        # 디버그 또는 로그용 메시지
+    cleared: bool
+    unlocked_clues: list[str] = field(default_factory=list)
+    note: str = ""
 
 
 class PuzzleSceneProtocol(Protocol):
-    """퍼즐 모듈 씬이 따라야 할 최소 인터페이스."""
     def start(self, trigger: PuzzleTrigger, owned_clues: set[str]) -> None: ...
     def handle_event(self, event: pygame.event.Event) -> PuzzleResult | None: ...
     def update(self, dt: float) -> None: ...
@@ -61,12 +54,6 @@ class PuzzleSceneProtocol(Protocol):
 
 
 class DummyPuzzleScene:
-    """
-    [퍼즐 모듈 임시 스텁(Stub)]
-    실제 초지능 퍼즐 모듈이 합쳐지기 전까지 화면 전환과 결과 반환을 테스트하는 임시 씬.
-    - Enter / Space: 퍼즐 해결(cleared=True) 및 보상 단서 반환
-    - ESC: 퍼즐 중단(cleared=False) 후 본편 복귀
-    """
     def __init__(self, font: pygame.font.Font):
         self.font = font
         self.active_trigger: PuzzleTrigger | None = None
@@ -119,52 +106,45 @@ class DummyPuzzleScene:
 
 
 # ==============================================================================
-# [맵/데이터 영역] - 맵 제작 담당이 방 구조, 문 연결, 오브젝트 및 단서 데이터를 정의
+# [맵/데이터 영역]
 # ==============================================================================
 @dataclass
 class DialogueLine:
-    speaker: str                          # "prop"(오브젝트/NPC) 또는 "player"(주인공)
-    text: str                             # 말풍선에 출력할 대사 문자열
+    speaker: str
+    text: str
 
 
 @dataclass
 class PropData:
-    """방 내부의 조사 가능한 오브젝트(단서, 가구, 인물 등) 데이터."""
-    prop_id: str                          # 오브젝트 고유 ID
-    rect: pygame.Rect                     # 방 좌표계 기준 충돌/근접 판정 영역
+    prop_id: str
+    rect: pygame.Rect
     lines: list[DialogueLine] = field(default_factory=list)
     prompt: str = "조사하기 [E]"
-    clue_id: str | None = None            # 조사 시 수사 노트에 추가할 단서 ID (선택)
-    puzzle_trigger: PuzzleTrigger | None = None  # 대화 종료 후 퍼즐 씬으로 넘길지 여부 (선택)
+    clue_id: str | None = None
+    puzzle_trigger: PuzzleTrigger | None = None
 
 
 @dataclass
 class DoorData:
-    """다른 방으로 이동하기 위한 문/통로 데이터."""
     door_id: str
     rect: pygame.Rect
-    target_room_id: str                   # 이동할 다음 방 ID
-    spawn_x: float                        # 다음 방에 도착했을 때 플레이어 X좌표
+    target_room_id: str
+    spawn_x: float
     label: str = "이동 [W / ↑]"
 
 
 @dataclass
 class RoomData:
-    """한 개의 횡스크롤 방(구간)을 구성하는 데이터."""
     room_id: str
     name: str
-    bg_color: tuple[int, int, int]        # [맵/UI 담당] 배경 이미지 적용 전 임시 배경색
-    floor_y: int = DEFAULT_FLOOR_Y        # 해당 방의 바닥 기준선 Y좌표
+    bg_color: tuple[int, int, int]
+    floor_y: int = DEFAULT_FLOOR_Y
     doors: list[DoorData] = field(default_factory=list)
     props: list[PropData] = field(default_factory=list)
-    bg_image: pygame.Surface | None = None  # [맵 담당] 횡스크롤 배경 이미지 Surface 연결용
+    bg_image: pygame.Surface | None = None
 
 
 def create_test_rooms() -> dict[str, RoomData]:
-    """
-    [맵 제작 담당 연결 지점]
-    기준 해상도(1280x720) 및 DEFAULT_FLOOR_Y 기준 테스트용 방 2개를 생성합니다.
-    """
     door_w, door_h = 72, 124
     door_y = DEFAULT_FLOOR_Y - door_h
 
@@ -217,10 +197,9 @@ def create_test_rooms() -> dict[str, RoomData]:
 
 
 # ==============================================================================
-# [애니메이션 영역] - 스프라이트 시트 슬라이싱 및 상태별 프레임 재생
+# [애니메이션 영역]
 # ==============================================================================
 def slice_strip(sheet: pygame.Surface, frame_w: int, frame_h: int, scale: float = 1.0) -> list[pygame.Surface]:
-    """가로 스트립 스프라이트 시트를 프레임 단위로 잘라 리스트로 반환합니다."""
     sheet_w, sheet_h = sheet.get_size()
     cols = max(1, sheet_w // frame_w)
     frames: list[pygame.Surface] = []
@@ -237,7 +216,6 @@ def slice_strip(sheet: pygame.Surface, frame_w: int, frame_h: int, scale: float 
 
 
 def build_flipped_frames(frames: list[pygame.Surface]) -> list[pygame.Surface]:
-    """우측 기준 프레임 목록을 좌우 반전한 좌측 프레임 목록을 생성합니다."""
     return [pygame.transform.flip(frame, True, False) for frame in frames]
 
 
@@ -288,11 +266,10 @@ class CharacterAnimator:
 
 
 # ==============================================================================
-# [UI 및 사운드 영역] - UI 담당이 스타일/배치/효과음 훅을 연결하는 지점
+# [UI 및 사운드 영역]
 # ==============================================================================
 @dataclass
 class UITheme:
-    """[UI 담당] 색상, 여백, 테두리 등 시각 스타일을 한곳에서 관리."""
     prop_bubble_bg: tuple[int, int, int] = (20, 22, 28)
     prop_bubble_border: tuple[int, int, int] = (220, 230, 245)
     player_bubble_bg: tuple[int, int, int] = (28, 24, 38)
@@ -302,10 +279,6 @@ class UITheme:
 
 
 class SoundHooks:
-    """
-    [사운드 담당 연결 지점]
-    실제 pygame.mixer 사운드 객체가 준비되면 각 메서드 내부에 play() 호출을 연결합니다.
-    """
     def on_door_enter(self) -> None:
         pass
 
@@ -331,7 +304,6 @@ def draw_speech_box(
     border_color: tuple[int, int, int],
     text_color: tuple[int, int, int] = (245, 245, 250),
 ) -> None:
-    """대상 Rect 위쪽에 네모난 말풍선 박스를 그립니다."""
     pad_x, pad_y = 18, 12
     text_surf = font.render(message, True, text_color)
     box_w = text_surf.get_width() + pad_x * 2
@@ -356,7 +328,6 @@ def draw_speech_box(
 
 
 def get_character_head_anchor(player_rect: pygame.Rect, sprite: pygame.Surface) -> pygame.Rect:
-    """스프라이트 시트 내 실제 캐릭터 픽셀 영역 기준으로 머리 앵커를 계산합니다."""
     bbox = sprite.get_bounding_rect()
     if bbox.width > 0 and bbox.height > 0:
         return pygame.Rect(player_rect.x + bbox.x, player_rect.y + bbox.y, bbox.width, bbox.height)
@@ -364,7 +335,7 @@ def get_character_head_anchor(player_rect: pygame.Rect, sprite: pygame.Surface) 
 
 
 # ==============================================================================
-# [추리 본편 탐색 씬] - 이동, 방 전환, 상호작용, 단서 수집, 퍼즐 전환 요청 담당
+# [추리 본편 탐색 씬]
 # ==============================================================================
 class ExplorationScene:
     def __init__(
@@ -417,7 +388,6 @@ class ExplorationScene:
         self.dialogue_index = None
 
     def apply_puzzle_result(self, result: PuzzleResult) -> None:
-        """퍼즐 모듈에서 돌아온 결과를 본편 단서/상태에 반영합니다."""
         if result.cleared:
             for clue_id in result.unlocked_clues:
                 self.collected_clues.add(clue_id)
@@ -580,18 +550,20 @@ class ExplorationScene:
 
 
 # ==============================================================================
-# [메인 진입점] - 화면 모드 관리, 씬 상태 전환, 메인 루프 제어
+# [조원 모듈 조립 지점] - 각 파트가 완성되면 아래 로더/팩토리만 갈아 끼움
 # ==============================================================================
-def main() -> None:
-    pygame.init()
-    is_fullscreen = START_FULLSCREEN
-    screen = apply_display_mode(is_fullscreen)
-    pygame.display.set_caption("2D Side-View Detective Prototype (1280x720 Fullscreen)")
-    clock = pygame.time.Clock()
-    font = pygame.font.SysFont("malgungothic", 20)
+@dataclass
+class GameAssembly:
+    rooms: dict[str, RoomData]
+    puzzle_scene: PuzzleSceneProtocol
+    theme: UITheme
+    sound: SoundHooks
 
-    idle_path = ASSET_DIR / "Idle.png"
-    walk_path = ASSET_DIR / "Walk.png"
+
+def load_animator(asset_dir: Path = ASSET_DIR) -> CharacterAnimator:
+    """[맵/에셋 담당 연결] 캐릭터 스프라이트 시트 로딩"""
+    idle_path = asset_dir / "Idle.png"
+    walk_path = asset_dir / "Walk.png"
     if not idle_path.exists() or not walk_path.exists():
         raise FileNotFoundError(f"에셋 파일을 찾을 수 없습니다:\n- {idle_path}\n- {walk_path}")
 
@@ -602,21 +574,52 @@ def main() -> None:
     idle_cols = max(1, idle_sheet.get_width() // FRAME_W)
     idle_frame_w = idle_sheet.get_width() // idle_cols if idle_sheet.get_width() % FRAME_W != 0 else FRAME_W
     idle_frames = slice_strip(idle_sheet, idle_frame_w, idle_sheet.get_height(), SCALE)
+    return CharacterAnimator(idle_frames, walk_frames)
 
-    animator = CharacterAnimator(idle_frames, walk_frames)
-    rooms = create_test_rooms()
-    theme = UITheme()
-    sound = SoundHooks()
 
-    exploration = ExplorationScene(
+def assemble_game(font: pygame.font.Font) -> GameAssembly:
+    """
+    [통합 연결 슬롯]
+    조원 모듈이 준비되면 여기서 하나씩 교체합니다.
+    - rooms: 맵 담당 방 데이터 로더로 교체
+    - puzzle_scene: 퍼즐 담당 씬 클래스로 교체
+    - theme / sound: UI/사운드 담당 테마·훅 객체로 교체
+    """
+    rooms = create_test_rooms()                  # <- [맵 담당] 실제 방/오브젝트 데이터로 교체
+    puzzle_scene: PuzzleSceneProtocol = DummyPuzzleScene(font)  # <- [퍼즐 담당] 실제 퍼즐 씬으로 교체
+    theme = UITheme()                            # <- [UI 담당] 커스텀 UITheme로 교체
+    sound = SoundHooks()                         # <- [사운드 담당] 실제 사운드 재생 SoundHooks로 교체
+
+    return GameAssembly(
         rooms=rooms,
-        animator=animator,
-        font=font,
+        puzzle_scene=puzzle_scene,
         theme=theme,
         sound=sound,
     )
-    puzzle_scene: PuzzleSceneProtocol = DummyPuzzleScene(font)
 
+
+# ==============================================================================
+# [메인 진입점] - 화면 모드 관리, 씬 상태 전환, 메인 루프 제어
+# ==============================================================================
+def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble_game) -> None:
+    pygame.init()
+    is_fullscreen = START_FULLSCREEN
+    screen = apply_display_mode(is_fullscreen)
+    pygame.display.set_caption("2D Side-View Detective Prototype (1280x720 Fullscreen)")
+    clock = pygame.time.Clock()
+    font = pygame.font.SysFont("malgungothic", 20)
+
+    animator = load_animator(ASSET_DIR)
+    assembly = assembly_builder(font)
+
+    exploration = ExplorationScene(
+        rooms=assembly.rooms,
+        animator=animator,
+        font=font,
+        theme=assembly.theme,
+        sound=assembly.sound,
+    )
+    puzzle_scene = assembly.puzzle_scene
     scene_mode = "exploration"
 
     running = True
