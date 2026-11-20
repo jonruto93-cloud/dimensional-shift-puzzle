@@ -46,6 +46,24 @@ class PuzzleResult:
     note: str = ""
 
 
+@dataclass
+class ClueData:
+    clue_id: str
+    title: str
+    summary: str
+    found_at: str = ""
+
+
+DEFAULT_CLUE_CATALOG: dict[str, ClueData] = {
+    "clue_test_01": ClueData(
+        clue_id="clue_test_01",
+        title="파란 방의 수상한 흔적",
+        summary="방 2의 초록 오브젝트에서 확인한 초기 조사 단서.",
+        found_at="방 2 (파란 방)",
+    ),
+}
+
+
 class PuzzleSceneProtocol(Protocol):
     def start(self, trigger: PuzzleTrigger, owned_clues: set[str]) -> None: ...
     def handle_event(self, event: pygame.event.Event) -> PuzzleResult | None: ...
@@ -364,6 +382,11 @@ class ExplorationScene:
         self.collected_clues: set[str] = set()
         self.status_banner: str = ""
 
+        self.clue_catalog: dict[str, ClueData] = dict(DEFAULT_CLUE_CATALOG)
+        self.clue_order: list[str] = []       # 획득 순서 유지용
+        self.inventory_open: bool = False
+        self.selected_clue_idx: int = 0
+
     @property
     def current_room(self) -> RoomData:
         return self.rooms[self.current_room_id]
@@ -387,17 +410,48 @@ class ExplorationScene:
         self.active_prop = None
         self.dialogue_index = None
 
+    def _register_clue(self, clue_id: str, found_at: str = "") -> bool:
+        if not clue_id or clue_id in self.collected_clues:
+            return False
+        self.collected_clues.add(clue_id)
+        self.clue_order.append(clue_id)
+        if clue_id not in self.clue_catalog:
+            self.clue_catalog[clue_id] = ClueData(
+                clue_id=clue_id,
+                title=clue_id,
+                summary="상세 설명이 아직 등록되지 않은 단서입니다.",
+                found_at=found_at,
+            )
+        elif found_at and not self.clue_catalog[clue_id].found_at:
+            self.clue_catalog[clue_id].found_at = found_at
+        self.sound.on_clue_acquired(clue_id)
+        return True
+
     def apply_puzzle_result(self, result: PuzzleResult) -> None:
         if result.cleared:
             for clue_id in result.unlocked_clues:
-                self.collected_clues.add(clue_id)
-                self.sound.on_clue_acquired(clue_id)
+                self._register_clue(clue_id, found_at=f"퍼즐 ({result.puzzle_id})")
             self.status_banner = f"퍼즐 해결({result.puzzle_id})! 획득 단서: {result.unlocked_clues}"
         else:
             self.status_banner = f"퍼즐 미완료({result.puzzle_id})로 탐색 복귀"
 
     def handle_event(self, event: pygame.event.Event) -> PuzzleTrigger | None:
         if event.type != pygame.KEYDOWN:
+            return None
+
+        # 단서 인벤토리 토글 (대화 중이 아닐 때)
+        if event.key == pygame.K_i and self.dialogue_index is None:
+            self.inventory_open = not self.inventory_open
+            return None
+
+        # 인벤토리 열려 있을 때 전용 조작
+        if self.inventory_open:
+            if event.key == pygame.K_ESCAPE:
+                self.inventory_open = False
+            elif event.key in (pygame.K_UP, pygame.K_w) and self.clue_order:
+                self.selected_clue_idx = (self.selected_clue_idx - 1) % len(self.clue_order)
+            elif event.key in (pygame.K_DOWN, pygame.K_s) and self.clue_order:
+                self.selected_clue_idx = (self.selected_clue_idx + 1) % len(self.clue_order)
             return None
 
         player_rect = self._player_rect()
@@ -421,10 +475,9 @@ class ExplorationScene:
                 self.dialogue_index = 0
                 self.sound.on_interact_start()
 
-                if near_prop.clue_id and near_prop.clue_id not in self.collected_clues:
-                    self.collected_clues.add(near_prop.clue_id)
-                    self.sound.on_clue_acquired(near_prop.clue_id)
-                    self.status_banner = f"단서 수집: {near_prop.clue_id}"
+                if near_prop.clue_id and self._register_clue(near_prop.clue_id, found_at=self.current_room.name):
+                    clue_title = self.clue_catalog[near_prop.clue_id].title
+                    self.status_banner = f"단서 수집: {clue_title} ({near_prop.clue_id})"
                 return None
 
             if self.dialogue_index is not None and self.active_prop is not None:
@@ -447,6 +500,11 @@ class ExplorationScene:
         return None
 
     def update(self, dt: float) -> None:
+        if self.inventory_open:
+            self.animator.set_state("idle")
+            self.animator.update(dt)
+            return
+
         player_rect = self._player_rect()
         near_prop = self._find_nearby_prop(player_rect)
 
@@ -476,6 +534,65 @@ class ExplorationScene:
 
         self.animator.update(dt)
 
+    def _draw_clue_inventory(self, screen: pygame.Surface) -> None:
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill((10, 12, 18, 185))
+        screen.blit(overlay, (0, 0))
+
+        panel = pygame.Rect(140, 110, WIDTH - 280, HEIGHT - 220)
+        pygame.draw.rect(screen, (26, 30, 42), panel)
+        pygame.draw.rect(screen, (220, 200, 130), panel, 2)
+
+        header = self.font.render(
+            f"수사 단서 목록 ({len(self.clue_order)}개)  |  선택: ↑/↓  |  닫기: I 또는 ESC",
+            True,
+            (255, 225, 135),
+        )
+        screen.blit(header, (panel.x + 24, panel.y + 20))
+
+        list_box = pygame.Rect(panel.x + 24, panel.y + 64, 340, panel.height - 92)
+        detail_box = pygame.Rect(panel.x + 384, panel.y + 64, panel.width - 408, panel.height - 92)
+        pygame.draw.rect(screen, (18, 21, 30), list_box)
+        pygame.draw.rect(screen, (95, 105, 130), list_box, 1)
+        pygame.draw.rect(screen, (18, 21, 30), detail_box)
+        pygame.draw.rect(screen, (95, 105, 130), detail_box, 1)
+
+        if not self.clue_order:
+            empty_surf = self.font.render("아직 수집한 단서가 없습니다.", True, (180, 185, 200))
+            screen.blit(empty_surf, (list_box.x + 18, list_box.y + 20))
+            return
+
+        self.selected_clue_idx = max(0, min(self.selected_clue_idx, len(self.clue_order) - 1))
+
+        for idx, clue_id in enumerate(self.clue_order):
+            clue = self.clue_catalog[clue_id]
+            row_rect = pygame.Rect(list_box.x + 10, list_box.y + 12 + idx * 42, list_box.width - 20, 36)
+            is_selected = idx == self.selected_clue_idx
+            if is_selected:
+                pygame.draw.rect(screen, (52, 68, 105), row_rect)
+                pygame.draw.rect(screen, (255, 225, 135), row_rect, 1)
+            label = self.font.render(
+                f"{idx + 1}. {clue.title}",
+                True,
+                (255, 245, 210) if is_selected else (225, 230, 240),
+            )
+            screen.blit(label, (row_rect.x + 10, row_rect.y + 8))
+
+        selected_clue = self.clue_catalog[self.clue_order[self.selected_clue_idx]]
+        title_surf = self.font.render(f"단서명: {selected_clue.title}", True, (255, 230, 140))
+        id_surf = self.font.render(f"ID: {selected_clue.clue_id}", True, (155, 165, 190))
+        loc_surf = self.font.render(
+            f"발견 위치: {selected_clue.found_at or '미기록'}",
+            True,
+            (175, 225, 205),
+        )
+        summary_surf = self.font.render(f"내용: {selected_clue.summary}", True, (240, 242, 248))
+
+        screen.blit(title_surf, (detail_box.x + 20, detail_box.y + 20))
+        screen.blit(id_surf, (detail_box.x + 20, detail_box.y + 56))
+        screen.blit(loc_surf, (detail_box.x + 20, detail_box.y + 92))
+        screen.blit(summary_surf, (detail_box.x + 20, detail_box.y + 136))
+
     def draw(self, screen: pygame.Surface) -> None:
         room = self.current_room
         player_rect = self._player_rect()
@@ -493,7 +610,7 @@ class ExplorationScene:
             pygame.draw.rect(screen, (245, 245, 250), door.rect)
             pygame.draw.rect(screen, (255, 220, 90) if is_near else (120, 125, 140), door.rect, 3)
 
-            if is_near and self.dialogue_index is None:
+            if is_near and self.dialogue_index is None and not self.inventory_open:
                 prompt_surf = self.font.render(door.label, True, (255, 240, 140))
                 px = door.rect.centerx - prompt_surf.get_width() // 2
                 py = door.rect.top - 30
@@ -504,7 +621,7 @@ class ExplorationScene:
             pygame.draw.rect(screen, (55, 205, 115), prop.rect)
             pygame.draw.rect(screen, (190, 255, 210) if is_near else (25, 110, 60), prop.rect, 3)
 
-            if is_near and self.dialogue_index is None:
+            if is_near and self.dialogue_index is None and not self.inventory_open:
                 prop_prompt = self.font.render(prop.prompt, True, (195, 255, 215))
                 px = prop.rect.centerx - prop_prompt.get_width() // 2
                 py = prop.rect.top - 30
@@ -538,7 +655,7 @@ class ExplorationScene:
                 )
 
         info_text = self.font.render(
-            f"{room.name} | 이동: ←/→(A/D) | 문: W/↑ | 조사/다음: E | 창/전체: F11 | 단서: {sorted(self.collected_clues)}",
+            f"{room.name} | 이동: ←/→(A/D) | 문: W/↑ | 조사/다음: E | 단서창: I | 창/전체: F11 | 단서: {len(self.clue_order)}개",
             True,
             self.theme.hud_text_color,
         )
@@ -547,6 +664,9 @@ class ExplorationScene:
         if self.status_banner:
             banner_surf = self.font.render(self.status_banner, True, (175, 235, 255))
             screen.blit(banner_surf, (20, 48))
+
+        if self.inventory_open:
+            self._draw_clue_inventory(screen)
 
 
 # ==============================================================================
