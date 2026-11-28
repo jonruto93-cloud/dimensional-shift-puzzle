@@ -20,7 +20,7 @@ from castle_map_data import (
 # ==============================================================================
 WIDTH, HEIGHT = 1280, 720
 FPS = 60
-START_FULLSCREEN = True
+START_FULLSCREEN = False
 DEFAULT_FLOOR_Y = int(HEIGHT * 0.72)  # 518px
 MOVE_SPEED = 260.0
 RUN_SPEED = 420.0
@@ -29,7 +29,13 @@ FRAME_W = 128
 FRAME_H = 128
 SCALE = 2.0
 
-ASSET_DIR = Path(__file__).resolve().parent / "assets" / "Gangsters_1"
+BASE_DIR = Path(__file__).resolve().parent
+ASSET_DIR = BASE_DIR / "assets" / "Gangsters_1"
+
+
+@dataclass
+class GameSettings:
+    fullscreen: bool = START_FULLSCREEN
 
 
 def apply_display_mode(fullscreen: bool) -> pygame.Surface:
@@ -219,7 +225,7 @@ class DummyPuzzleScene:
 
     def draw(self, screen: pygame.Surface) -> None:
         screen.fill((36, 24, 48))
-        title = self.font.render("[초지능 퍼즐 모듈 연결 테스트 화면]", True, (255, 225, 130))
+        title = self.font.render("[임시 퍼즐 모듈 연결 테스트 화면]", True, (255, 225, 130))
         pid = self.active_trigger.puzzle_id if self.active_trigger else "NONE"
         reward = self.active_trigger.reward_clue_id if self.active_trigger else "NONE"
         info1 = self.font.render(f"진입한 퍼즐 ID: {pid} | 완료 시 해금 단서: {reward}", True, (235, 235, 245))
@@ -468,6 +474,167 @@ def get_character_head_anchor(player_rect: pygame.Rect, sprite: pygame.Surface) 
 
 
 # ==============================================================================
+# [설정 화면] - 전체화면 / 창화면 전환 전용
+# ==============================================================================
+class SettingsScreen:
+    def __init__(self, font: pygame.font.Font, title_font: pygame.font.Font, settings: GameSettings):
+        self.font = font
+        self.title_font = title_font
+        self.settings = settings
+        self.selected_idx: int = 0
+        self.option_rects: list[pygame.Rect] = []
+
+    def handle_event(self, event: pygame.event.Event, on_toggle_fullscreen: Callable[[], None]) -> str | None:
+        """'resume' 반환 시 설정 화면 닫기"""
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_ESCAPE:
+                return "resume"
+            if event.key in (pygame.K_UP, pygame.K_w, pygame.K_DOWN, pygame.K_s):
+                self.selected_idx = (self.selected_idx + 1) % 2
+            elif event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_RIGHT, pygame.K_d):
+                if self.selected_idx == 0:
+                    on_toggle_fullscreen()
+            elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                if self.selected_idx == 0:
+                    on_toggle_fullscreen()
+                else:
+                    return "resume"
+
+        elif event.type == pygame.MOUSEMOTION:
+            for idx, rect in enumerate(self.option_rects):
+                if rect.collidepoint(event.pos):
+                    self.selected_idx = idx
+
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for idx, rect in enumerate(self.option_rects):
+                if rect.collidepoint(event.pos):
+                    self.selected_idx = idx
+                    if idx == 0:
+                        on_toggle_fullscreen()
+                    else:
+                        return "resume"
+
+        return None
+
+    def draw(self, screen: pygame.Surface) -> None:
+        dim = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        dim.fill((8, 10, 16, 195))
+        screen.blit(dim, (0, 0))
+
+        panel = pygame.Rect(340, 195, WIDTH - 680, HEIGHT - 390)
+        pygame.draw.rect(screen, (24, 28, 40), panel)
+        pygame.draw.rect(screen, (225, 200, 130), panel, 2)
+
+        heading = self.title_font.render("일시정지 · 설정", True, (255, 228, 140))
+        screen.blit(heading, (panel.centerx - heading.get_width() // 2, panel.y + 26))
+
+        mode_label = "전체화면" if self.settings.fullscreen else "창화면 (1280x720)"
+        rows = [
+            ("화면 모드", mode_label),
+            ("계속하기", "게임 재개"),
+        ]
+
+        self.option_rects = []
+        for idx, (left_txt, right_txt) in enumerate(rows):
+            row = pygame.Rect(panel.x + 48, panel.y + 108 + idx * 72, panel.width - 96, 52)
+            self.option_rects.append(row)
+            is_sel = idx == self.selected_idx
+
+            pygame.draw.rect(screen, (48, 60, 92) if is_sel else (32, 37, 52), row)
+            pygame.draw.rect(screen, (255, 225, 135) if is_sel else (85, 95, 120), row, 2 if is_sel else 1)
+
+            l_surf = self.font.render(left_txt, True, (255, 246, 215) if is_sel else (225, 230, 240))
+            r_surf = self.font.render(right_txt, True, (185, 238, 205) if is_sel else (190, 200, 220))
+            screen.blit(l_surf, (row.x + 20, row.centery - l_surf.get_height() // 2))
+            screen.blit(r_surf, (row.right - r_surf.get_width() - 20, row.centery - r_surf.get_height() // 2))
+
+        guide = self.font.render("Enter / 클릭: 화면 전환 · 재개  |  ESC: 게임 재개", True, (170, 180, 205))
+        screen.blit(guide, (panel.centerx - guide.get_width() // 2, panel.bottom - 34))
+
+
+# ==============================================================================
+# [게임 시작 타이틀 화면] - 게임 시작, 게임 종료만 구성
+# ==============================================================================
+class TitleMenuScene:
+    def __init__(self, font: pygame.font.Font, title_font: pygame.font.Font, animator: AnimatorLike):
+        self.font = font
+        self.title_font = title_font
+        self.animator = animator
+
+        self.items = [
+            ("start", "게임 시작"),
+            ("quit", "게임 종료"),
+        ]
+        self.selected_idx: int = 0
+        self.button_rects: list[pygame.Rect] = []
+
+    def handle_event(self, event: pygame.event.Event) -> str | None:
+        """반환값: 'start' | 'quit' | None"""
+        if event.type == pygame.KEYDOWN:
+            if event.key in (pygame.K_UP, pygame.K_w, pygame.K_DOWN, pygame.K_s):
+                self.selected_idx = (self.selected_idx + 1) % len(self.items)
+            elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                return self.items[self.selected_idx][0]
+            elif event.key == pygame.K_ESCAPE:
+                return "quit"
+
+        elif event.type == pygame.MOUSEMOTION:
+            for idx, rect in enumerate(self.button_rects):
+                if rect.collidepoint(event.pos):
+                    self.selected_idx = idx
+
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for idx, rect in enumerate(self.button_rects):
+                if rect.collidepoint(event.pos):
+                    self.selected_idx = idx
+                    return self.items[idx][0]
+
+        return None
+
+    def update(self, dt: float) -> None:
+        self.animator.set_state("idle", "right")
+        self.animator.update(dt)
+
+    def draw(self, screen: pygame.Surface) -> None:
+        screen.fill((18, 17, 24))
+
+        pygame.draw.line(screen, (110, 95, 62), (240, 215), (WIDTH - 240, 215), 2)
+        sub_surf = self.font.render("PYGAME 2D 추리 어드벤처", True, (185, 175, 150))
+        title_surf = self.title_font.render("폭설로 고립된 성채의 진실", True, (245, 235, 205))
+        screen.blit(sub_surf, (WIDTH // 2 - sub_surf.get_width() // 2, 110))
+        screen.blit(title_surf, (WIDTH // 2 - title_surf.get_width() // 2, 150))
+
+        sprite = self.animator.get_current_frame()
+        char_x = 270
+        char_y = 460 - sprite.get_height()
+        pygame.draw.line(screen, (95, 92, 110), (190, 460), (430, 460), 2)
+        screen.blit(sprite, (char_x, char_y))
+
+        self.button_rects = []
+        btn_w, btn_h = 340, 60
+        btn_x = 640
+        start_y = 300
+
+        for idx, (_, label) in enumerate(self.items):
+            rect = pygame.Rect(btn_x, start_y + idx * 82, btn_w, btn_h)
+            self.button_rects.append(rect)
+            is_sel = idx == self.selected_idx
+
+            bg = (58, 50, 34) if is_sel else (30, 32, 44)
+            border = (245, 210, 115) if is_sel else (115, 120, 145)
+            fg = (255, 248, 220) if is_sel else (225, 228, 238)
+
+            pygame.draw.rect(screen, bg, rect)
+            pygame.draw.rect(screen, border, rect, 2)
+
+            txt = self.font.render(label, True, fg)
+            screen.blit(txt, (rect.centerx - txt.get_width() // 2, rect.centery - txt.get_height() // 2))
+
+        footer = self.font.render("↑/↓ 선택  |  Enter / 클릭 실행  |  F11 전체화면", True, (150, 155, 175))
+        screen.blit(footer, (WIDTH // 2 - footer.get_width() // 2, HEIGHT - 48))
+
+
+# ==============================================================================
 # [추리 본편 탐색 씬]
 # ==============================================================================
 class ExplorationScene:
@@ -476,8 +643,10 @@ class ExplorationScene:
         rooms: Mapping[str, RoomLike],
         animator: AnimatorLike,
         font: pygame.font.Font,
+        title_font: pygame.font.Font,
         theme: UITheme,
         sound: SoundHooks,
+        settings: GameSettings,
         scroll_ui: ScrollUIAssets | None = None,
         start_room_id: str = "banquet_hall",
         start_x: float = 180.0,
@@ -485,11 +654,13 @@ class ExplorationScene:
         self.rooms = rooms
         self.animator = animator
         self.font = font
+        self.title_font = title_font
         self.theme = theme
         self.sound = sound
+        self.settings = settings
         self.scroll_ui = scroll_ui if scroll_ui is not None else ScrollUIAssets()
 
-        self.current_room_id = start_room_id
+        self.current_room_id = start_room_id if start_room_id in rooms else next(iter(rooms))
         self.draw_w, self.draw_h = self.animator.get_current_frame().get_size()
         self.x = start_x
         self.y = float(self.current_room.floor_y - self.draw_h)
@@ -512,6 +683,9 @@ class ExplorationScene:
         self.clue_order: list[str] = []       # 획득 순서 유지용
         self.inventory_open: bool = False
         self.selected_clue_idx: int = 0
+
+        self.paused_settings_open: bool = False
+        self.settings_screen = SettingsScreen(font, title_font, settings)
 
     @property
     def current_room(self) -> RoomLike:
@@ -561,7 +735,16 @@ class ExplorationScene:
         else:
             self.status_banner = f"퍼즐 미완료({result.puzzle_id})로 탐색 복귀"
 
-    def handle_event(self, event: pygame.event.Event) -> PuzzleTriggerLike | None:
+    def handle_event(
+        self,
+        event: pygame.event.Event,
+        on_toggle_fullscreen: Callable[[], None],
+    ) -> PuzzleTriggerLike | None:
+        if self.paused_settings_open:
+            action = self.settings_screen.handle_event(event, on_toggle_fullscreen)
+            if action == "resume":
+                self.paused_settings_open = False
+            return None
         if event.type != pygame.KEYDOWN:
             return None
 
@@ -624,13 +807,21 @@ class ExplorationScene:
                     return trigger
                 return None
 
-        if event.key == pygame.K_ESCAPE and self.dialogue_index is not None:
-            self._reset_dialogue()
-            self.animator.set_state("idle")
+        if event.key == pygame.K_ESCAPE:
+            if self.dialogue_index is not None:
+                self._reset_dialogue()
+                self.animator.set_state("idle")
+            else:
+                self.animator.set_state("idle")
+                self.paused_settings_open = True
+                self.settings_screen.selected_idx = 0
 
         return None
 
     def update(self, dt: float) -> None:
+        if self.paused_settings_open:
+            return
+
         if self.inventory_open:
             self.animator.set_state("idle")
             self.animator.update(dt)
@@ -746,7 +937,7 @@ class ExplorationScene:
             pygame.draw.rect(screen, (245, 245, 250), door.rect)
             pygame.draw.rect(screen, (255, 220, 90) if is_near else (120, 125, 140), door.rect, 3)
 
-            if is_near and self.dialogue_index is None and not self.inventory_open:
+            if is_near and self.dialogue_index is None and not self.inventory_open and not self.paused_settings_open:
                 prompt_surf = self.font.render(door.label, True, (255, 240, 140))
                 px = door.rect.centerx - prompt_surf.get_width() // 2
                 py = door.rect.top - 30
@@ -787,7 +978,7 @@ class ExplorationScene:
                 label_surf = self.font.render(prop.label, True, (255, 245, 215))
                 screen.blit(label_surf, (prop.rect.centerx - label_surf.get_width() // 2, prop.rect.bottom + 4))
 
-            if is_near and self.dialogue_index is None and not self.inventory_open:
+            if is_near and self.dialogue_index is None and not self.inventory_open and not self.paused_settings_open:
                 prop_prompt = self.font.render(prop.prompt, True, (195, 255, 215))
                 px = prop.rect.centerx - prop_prompt.get_width() // 2
                 py = prop.rect.top - 30
@@ -830,7 +1021,7 @@ class ExplorationScene:
                 )
 
         info_text = self.font.render(
-            f"{room.name} | 이동 ←/→ A/D | 달리기 Shift | 문 W/↑ | 조사 E | 단서 I({len(self.clue_order)}) | 화면 F11",
+            f"{room.name} | 이동 ←/→ A/D | 달리기 Shift | 문 W/↑ | 조사 E | 단서 I({len(self.clue_order)}) | 설정 ESC | 화면 F11",
             True,
             self.theme.hud_text_color,
         )
@@ -842,6 +1033,9 @@ class ExplorationScene:
 
         if self.inventory_open:
             self._draw_clue_inventory(screen)
+
+        if self.paused_settings_open:
+            self.settings_screen.draw(screen)
 
 
 # ==============================================================================
@@ -894,29 +1088,43 @@ def assemble_game(font: pygame.font.Font) -> GameAssembly:
 
 
 # ==============================================================================
-# [메인 진입점] - 화면 모드 관리, 씬 상태 전환, 메인 루프 제어
+# [메인 진입점] - 타이틀/탐색/퍼즐 씬 전환 및 화면 모드 관리
 # ==============================================================================
 def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble_game) -> None:
     pygame.init()
-    is_fullscreen = START_FULLSCREEN
-    screen = apply_display_mode(is_fullscreen)
+    settings = GameSettings(fullscreen=START_FULLSCREEN)
+    screen = apply_display_mode(settings.fullscreen)
     pygame.display.set_caption("중세 추리 어드벤처")
     clock = pygame.time.Clock()
     font = pygame.font.SysFont("malgungothic", 20)
+    title_font = pygame.font.SysFont("malgungothic", 42, bold=True)
+
+    def toggle_fullscreen() -> None:
+        nonlocal screen
+        settings.fullscreen = not settings.fullscreen
+        screen = apply_display_mode(settings.fullscreen)
 
     animator = load_gangsters_animator(ASSET_DIR)
     assembly = assembly_builder(font)
+
+    title_menu = TitleMenuScene(
+        font=font,
+        title_font=title_font,
+        animator=animator,
+    )
 
     exploration = ExplorationScene(
         rooms=assembly.rooms,
         animator=animator,
         font=font,
+        title_font=title_font,
         theme=assembly.theme,
         sound=assembly.sound,
+        settings=settings,
         scroll_ui=assembly.scroll_ui,
     )
     puzzle_scene = assembly.puzzle_scene
-    scene_mode = "exploration"
+    scene_mode = "title"  # "title" | "exploration" | "puzzle"
 
     running = True
     while running:
@@ -928,22 +1136,42 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
                 continue
 
             if event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
-                is_fullscreen = not is_fullscreen
-                screen = apply_display_mode(is_fullscreen)
+                toggle_fullscreen()
                 continue
 
-            if scene_mode == "exploration":
-                trigger = exploration.handle_event(event)
+            if scene_mode == "title":
+                action = title_menu.handle_event(event)
+                if action == "start":
+                    exploration = ExplorationScene(
+                        rooms=assembly.rooms,
+                        animator=animator,
+                        font=font,
+                        title_font=title_font,
+                        theme=assembly.theme,
+                        sound=assembly.sound,
+                        settings=settings,
+                        scroll_ui=assembly.scroll_ui,
+                    )
+                    scene_mode = "exploration"
+                elif action == "quit":
+                    running = False
+
+            elif scene_mode == "exploration":
+                trigger = exploration.handle_event(event, toggle_fullscreen)
                 if trigger is not None:
                     puzzle_scene.start(trigger, exploration.collected_clues)
                     scene_mode = "puzzle"
+
             elif scene_mode == "puzzle":
                 result = puzzle_scene.handle_event(event)
                 if result is not None:
                     exploration.apply_puzzle_result(result)
                     scene_mode = "exploration"
 
-        if scene_mode == "exploration":
+        if scene_mode == "title":
+            title_menu.update(dt)
+            title_menu.draw(screen)
+        elif scene_mode == "exploration":
             exploration.update(dt)
             exploration.draw(screen)
         elif scene_mode == "puzzle":
@@ -956,4 +1184,4 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
 
 
 if __name__ == "__main__":
-    run_map_test()
+    main()
