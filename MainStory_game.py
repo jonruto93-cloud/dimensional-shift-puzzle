@@ -1,9 +1,18 @@
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Protocol
 import pygame
+from castle_map_data import (
+    CASTLE_CLUE_CATALOG,
+    ScrollUIAssets,
+    create_castle_rooms,
+    load_gangsters_animator,
+    load_scroll_ui_assets,
+    run_map_test,
+)
 
 
 # ==============================================================================
@@ -14,6 +23,7 @@ FPS = 60
 START_FULLSCREEN = True
 DEFAULT_FLOOR_Y = int(HEIGHT * 0.72)  # 518px
 MOVE_SPEED = 260.0
+RUN_SPEED = 420.0
 
 FRAME_W = 128
 FRAME_H = 128
@@ -54,6 +64,103 @@ class ClueData:
     found_at: str = ""
 
 
+class PuzzleTriggerLike(Protocol):
+    @property
+    def puzzle_id(self) -> str: ...
+
+    @property
+    def required_clues(self) -> Sequence[str]: ...
+
+    @property
+    def reward_clue_id(self) -> str | None: ...
+
+
+class DialogueLineLike(Protocol):
+    @property
+    def speaker(self) -> str: ...
+
+    @property
+    def text(self) -> str: ...
+
+
+class PropLike(Protocol):
+    @property
+    def prop_id(self) -> str: ...
+
+    @property
+    def rect(self) -> pygame.Rect: ...
+
+    @property
+    def lines(self) -> Sequence[DialogueLineLike]: ...
+
+    @property
+    def prompt(self) -> str: ...
+
+    @property
+    def clue_id(self) -> str | None: ...
+
+    @property
+    def puzzle_trigger(self) -> PuzzleTriggerLike | None: ...
+
+    @property
+    def label(self) -> str: ...
+
+    @property
+    def color(self) -> tuple[int, int, int]: ...
+
+    @property
+    def scroll_style(self) -> str | None: ...
+
+    @property
+    def interact_anim(self) -> str: ...
+
+
+class DoorLike(Protocol):
+    @property
+    def door_id(self) -> str: ...
+
+    @property
+    def rect(self) -> pygame.Rect: ...
+
+    @property
+    def target_room_id(self) -> str: ...
+
+    @property
+    def spawn_x(self) -> float: ...
+
+    @property
+    def label(self) -> str: ...
+
+
+class RoomLike(Protocol):
+    @property
+    def room_id(self) -> str: ...
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def bg_color(self) -> tuple[int, int, int]: ...
+
+    @property
+    def floor_y(self) -> int: ...
+
+    @property
+    def doors(self) -> Sequence[DoorLike]: ...
+
+    @property
+    def props(self) -> Sequence[PropLike]: ...
+
+    @property
+    def bg_image(self) -> pygame.Surface | None: ...
+
+
+class AnimatorLike(Protocol):
+    def set_state(self, new_state: str, new_facing: str | None = None) -> None: ...
+    def update(self, dt: float) -> None: ...
+    def get_current_frame(self) -> pygame.Surface: ...
+
+
 DEFAULT_CLUE_CATALOG: dict[str, ClueData] = {
     "clue_test_01": ClueData(
         clue_id="clue_test_01",
@@ -65,7 +172,7 @@ DEFAULT_CLUE_CATALOG: dict[str, ClueData] = {
 
 
 class PuzzleSceneProtocol(Protocol):
-    def start(self, trigger: PuzzleTrigger, owned_clues: set[str]) -> None: ...
+    def start(self, trigger: PuzzleTriggerLike, owned_clues: set[str]) -> None: ...
     def handle_event(self, event: pygame.event.Event) -> PuzzleResult | None: ...
     def update(self, dt: float) -> None: ...
     def draw(self, screen: pygame.Surface) -> None: ...
@@ -74,10 +181,10 @@ class PuzzleSceneProtocol(Protocol):
 class DummyPuzzleScene:
     def __init__(self, font: pygame.font.Font):
         self.font = font
-        self.active_trigger: PuzzleTrigger | None = None
+        self.active_trigger: PuzzleTriggerLike | None = None
         self.owned_clues: set[str] = set()
 
-    def start(self, trigger: PuzzleTrigger, owned_clues: set[str]) -> None:
+    def start(self, trigger: PuzzleTriggerLike, owned_clues: set[str]) -> None:
         self.active_trigger = trigger
         self.owned_clues = set(owned_clues)
 
@@ -140,6 +247,10 @@ class PropData:
     prompt: str = "조사하기 [E]"
     clue_id: str | None = None
     puzzle_trigger: PuzzleTrigger | None = None
+    label: str = ""
+    color: tuple[int, int, int] = (55, 205, 115)
+    scroll_style: str | None = None
+    interact_anim: str = "inspect"
 
 
 @dataclass
@@ -321,6 +432,7 @@ def draw_speech_box(
     bg_color: tuple[int, int, int],
     border_color: tuple[int, int, int],
     text_color: tuple[int, int, int] = (245, 245, 250),
+    background: pygame.Surface | None = None,
 ) -> None:
     pad_x, pad_y = 18, 12
     text_surf = font.render(message, True, text_color)
@@ -339,8 +451,11 @@ def draw_speech_box(
     pygame.draw.polygon(screen, bg_color, [tail_left, tail_right, tail_tip])
     pygame.draw.polygon(screen, border_color, [tail_left, tail_right, tail_tip], 2)
 
-    pygame.draw.rect(screen, bg_color, box_rect)
-    pygame.draw.rect(screen, border_color, box_rect, 2)
+    if background is not None:
+        screen.blit(pygame.transform.smoothscale(background, box_rect.size), box_rect)
+    else:
+        pygame.draw.rect(screen, bg_color, box_rect)
+        pygame.draw.rect(screen, border_color, box_rect, 2)
 
     screen.blit(text_surf, (box_x + pad_x, box_y + pad_y))
 
@@ -358,49 +473,60 @@ def get_character_head_anchor(player_rect: pygame.Rect, sprite: pygame.Surface) 
 class ExplorationScene:
     def __init__(
         self,
-        rooms: dict[str, RoomData],
-        animator: CharacterAnimator,
+        rooms: Mapping[str, RoomLike],
+        animator: AnimatorLike,
         font: pygame.font.Font,
         theme: UITheme,
         sound: SoundHooks,
-        start_room_id: str = "room_1",
-        start_x: float = 280.0,
+        scroll_ui: ScrollUIAssets | None = None,
+        start_room_id: str = "banquet_hall",
+        start_x: float = 180.0,
     ):
         self.rooms = rooms
         self.animator = animator
         self.font = font
         self.theme = theme
         self.sound = sound
+        self.scroll_ui = scroll_ui if scroll_ui is not None else ScrollUIAssets()
 
         self.current_room_id = start_room_id
         self.draw_w, self.draw_h = self.animator.get_current_frame().get_size()
         self.x = start_x
         self.y = float(self.current_room.floor_y - self.draw_h)
 
-        self.active_prop: PropData | None = None
+        self.active_prop: PropLike | None = None
         self.dialogue_index: int | None = None
         self.collected_clues: set[str] = set()
         self.status_banner: str = ""
 
         self.clue_catalog: dict[str, ClueData] = dict(DEFAULT_CLUE_CATALOG)
+        self.clue_catalog.update({
+            clue_id: ClueData(
+                clue_id=clue.clue_id,
+                title=clue.title,
+                summary=clue.summary,
+                found_at=clue.found_at,
+            )
+            for clue_id, clue in CASTLE_CLUE_CATALOG.items()
+        })
         self.clue_order: list[str] = []       # 획득 순서 유지용
         self.inventory_open: bool = False
         self.selected_clue_idx: int = 0
 
     @property
-    def current_room(self) -> RoomData:
+    def current_room(self) -> RoomLike:
         return self.rooms[self.current_room_id]
 
     def _player_rect(self) -> pygame.Rect:
         return pygame.Rect(int(self.x), int(self.y), self.draw_w, self.draw_h)
 
-    def _find_nearby_door(self, player_rect: pygame.Rect) -> DoorData | None:
+    def _find_nearby_door(self, player_rect: pygame.Rect) -> DoorLike | None:
         for door in self.current_room.doors:
             if player_rect.colliderect(door.rect):
                 return door
         return None
 
-    def _find_nearby_prop(self, player_rect: pygame.Rect) -> PropData | None:
+    def _find_nearby_prop(self, player_rect: pygame.Rect) -> PropLike | None:
         for prop in self.current_room.props:
             if player_rect.colliderect(prop.rect):
                 return prop
@@ -435,7 +561,7 @@ class ExplorationScene:
         else:
             self.status_banner = f"퍼즐 미완료({result.puzzle_id})로 탐색 복귀"
 
-    def handle_event(self, event: pygame.event.Event) -> PuzzleTrigger | None:
+    def handle_event(self, event: pygame.event.Event) -> PuzzleTriggerLike | None:
         if event.type != pygame.KEYDOWN:
             return None
 
@@ -474,6 +600,9 @@ class ExplorationScene:
                 self.active_prop = near_prop
                 self.dialogue_index = 0
                 self.sound.on_interact_start()
+                player_center = player_rect.centerx
+                facing = "right" if near_prop.rect.centerx >= player_center else "left"
+                self.animator.set_state(near_prop.interact_anim, facing)
 
                 if near_prop.clue_id and self._register_clue(near_prop.clue_id, found_at=self.current_room.name):
                     clue_title = self.clue_catalog[near_prop.clue_id].title
@@ -489,6 +618,7 @@ class ExplorationScene:
 
                 trigger = self.active_prop.puzzle_trigger
                 self._reset_dialogue()
+                self.animator.set_state("idle")
                 if trigger is not None:
                     self.sound.on_puzzle_enter(trigger.puzzle_id)
                     return trigger
@@ -496,6 +626,7 @@ class ExplorationScene:
 
         if event.key == pygame.K_ESCAPE and self.dialogue_index is not None:
             self._reset_dialogue()
+            self.animator.set_state("idle")
 
         return None
 
@@ -512,23 +643,28 @@ class ExplorationScene:
             self._reset_dialogue()
 
         keys = pygame.key.get_pressed()
+        is_running = bool(keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT])
         move_x = 0.0
         if keys[pygame.K_LEFT] or keys[pygame.K_a]:
             move_x -= 1.0
         if keys[pygame.K_RIGHT] or keys[pygame.K_d]:
             move_x += 1.0
 
-        if self.dialogue_index is not None:
+        if self.dialogue_index is not None and self.active_prop is not None:
             move_x = 0.0
+            self.animator.set_state(self.active_prop.interact_anim)
 
-        if move_x < 0:
-            self.animator.set_state("walk", "left")
-        elif move_x > 0:
-            self.animator.set_state("walk", "right")
-        else:
-            self.animator.set_state("idle")
+        if self.dialogue_index is None:
+            move_anim = "run" if is_running else "walk"
+            if move_x < 0:
+                self.animator.set_state(move_anim, "left")
+            elif move_x > 0:
+                self.animator.set_state(move_anim, "right")
+            else:
+                self.animator.set_state("idle")
 
-        self.x += move_x * MOVE_SPEED * dt
+        speed = RUN_SPEED if is_running and self.dialogue_index is None else MOVE_SPEED
+        self.x += move_x * speed * dt
         self.x = max(0.0, min(WIDTH - self.draw_w, self.x))
         self.y = float(self.current_room.floor_y - self.draw_h)
 
@@ -618,8 +754,38 @@ class ExplorationScene:
 
         for prop in room.props:
             is_near = near_prop is not None and near_prop.prop_id == prop.prop_id
-            pygame.draw.rect(screen, (55, 205, 115), prop.rect)
-            pygame.draw.rect(screen, (190, 255, 210) if is_near else (25, 110, 60), prop.rect, 3)
+            pedestal_rect = pygame.Rect(
+                prop.rect.x,
+                prop.rect.y + prop.rect.height // 2,
+                prop.rect.width,
+                prop.rect.height // 2,
+            )
+            pygame.draw.rect(screen, (45, 38, 52), pedestal_rect, border_radius=6)
+            pygame.draw.rect(screen, (160, 145, 120), pedestal_rect, 2, border_radius=6)
+
+            icon_size = (prop.rect.width, max(1, int(prop.rect.height * 0.72)))
+            if prop.scroll_style == "gold":
+                prop_image = self.scroll_ui.get_gold(icon_size)
+            elif prop.scroll_style == "parchment":
+                prop_image = self.scroll_ui.get_parchment(icon_size)
+            else:
+                prop_image = None
+
+            if prop_image is not None:
+                screen.blit(prop_image, prop.rect.topleft)
+            else:
+                pygame.draw.rect(screen, prop.color, prop.rect, border_radius=6)
+            pygame.draw.rect(
+                screen,
+                (255, 240, 130) if is_near else (25, 110, 60),
+                prop.rect,
+                2 if is_near else 1,
+                border_radius=8,
+            )
+
+            if prop.label:
+                label_surf = self.font.render(prop.label, True, (255, 245, 215))
+                screen.blit(label_surf, (prop.rect.centerx - label_surf.get_width() // 2, prop.rect.bottom + 4))
 
             if is_near and self.dialogue_index is None and not self.inventory_open:
                 prop_prompt = self.font.render(prop.prompt, True, (195, 255, 215))
@@ -634,6 +800,7 @@ class ExplorationScene:
             line = self.active_prop.lines[self.dialogue_index]
             if line.speaker == "player":
                 head_anchor = get_character_head_anchor(player_rect, current_sprite)
+                speech_background = self.scroll_ui.gold_raw
                 draw_speech_box(
                     screen,
                     self.font,
@@ -642,8 +809,15 @@ class ExplorationScene:
                     bg_color=self.theme.player_bubble_bg,
                     border_color=self.theme.player_bubble_border,
                     text_color=self.theme.text_color,
+                    background=speech_background,
                 )
             else:
+                if self.active_prop.scroll_style == "gold":
+                    speech_background = self.scroll_ui.gold_raw
+                elif self.active_prop.scroll_style == "parchment":
+                    speech_background = self.scroll_ui.parchment_raw
+                else:
+                    speech_background = None
                 draw_speech_box(
                     screen,
                     self.font,
@@ -652,10 +826,11 @@ class ExplorationScene:
                     bg_color=self.theme.prop_bubble_bg,
                     border_color=self.theme.prop_bubble_border,
                     text_color=self.theme.text_color,
+                    background=speech_background,
                 )
 
         info_text = self.font.render(
-            f"{room.name} | 이동: ←/→(A/D) | 문: W/↑ | 조사/다음: E | 단서창: I | 창/전체: F11 | 단서: {len(self.clue_order)}개",
+            f"{room.name} | 이동 ←/→ A/D | 달리기 Shift | 문 W/↑ | 조사 E | 단서 I({len(self.clue_order)}) | 화면 F11",
             True,
             self.theme.hud_text_color,
         )
@@ -674,10 +849,11 @@ class ExplorationScene:
 # ==============================================================================
 @dataclass
 class GameAssembly:
-    rooms: dict[str, RoomData]
+    rooms: Mapping[str, RoomLike]
     puzzle_scene: PuzzleSceneProtocol
     theme: UITheme
     sound: SoundHooks
+    scroll_ui: ScrollUIAssets = field(default_factory=ScrollUIAssets)
 
 
 def load_animator(asset_dir: Path = ASSET_DIR) -> CharacterAnimator:
@@ -699,22 +875,21 @@ def load_animator(asset_dir: Path = ASSET_DIR) -> CharacterAnimator:
 
 def assemble_game(font: pygame.font.Font) -> GameAssembly:
     """
-    [통합 연결 슬롯]
-    조원 모듈이 준비되면 여기서 하나씩 교체합니다.
-    - rooms: 맵 담당 방 데이터 로더로 교체
-    - puzzle_scene: 퍼즐 담당 씬 클래스로 교체
-    - theme / sound: UI/사운드 담당 테마·훅 객체로 교체
+    성채 맵 데이터와 UI 에셋을 본편 게임 씬에 연결합니다.
+    퍼즐 씬과 사운드 훅은 현재 테스트 구현을 사용합니다.
     """
-    rooms = create_test_rooms()                  # <- [맵 담당] 실제 방/오브젝트 데이터로 교체
+    rooms = create_castle_rooms()
     puzzle_scene: PuzzleSceneProtocol = DummyPuzzleScene(font)  # <- [퍼즐 담당] 실제 퍼즐 씬으로 교체
     theme = UITheme()                            # <- [UI 담당] 커스텀 UITheme로 교체
     sound = SoundHooks()                         # <- [사운드 담당] 실제 사운드 재생 SoundHooks로 교체
+    scroll_ui = load_scroll_ui_assets()
 
     return GameAssembly(
         rooms=rooms,
         puzzle_scene=puzzle_scene,
         theme=theme,
         sound=sound,
+        scroll_ui=scroll_ui,
     )
 
 
@@ -725,11 +900,11 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
     pygame.init()
     is_fullscreen = START_FULLSCREEN
     screen = apply_display_mode(is_fullscreen)
-    pygame.display.set_caption("2D Side-View Detective Prototype (1280x720 Fullscreen)")
+    pygame.display.set_caption("중세 추리 어드벤처")
     clock = pygame.time.Clock()
     font = pygame.font.SysFont("malgungothic", 20)
 
-    animator = load_animator(ASSET_DIR)
+    animator = load_gangsters_animator(ASSET_DIR)
     assembly = assembly_builder(font)
 
     exploration = ExplorationScene(
@@ -738,6 +913,7 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
         font=font,
         theme=assembly.theme,
         sound=assembly.sound,
+        scroll_ui=assembly.scroll_ui,
     )
     puzzle_scene = assembly.puzzle_scene
     scene_mode = "exploration"
@@ -780,4 +956,4 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
 
 
 if __name__ == "__main__":
-    main()
+    run_map_test()
