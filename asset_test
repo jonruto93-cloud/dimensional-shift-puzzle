@@ -1,0 +1,307 @@
+from __future__ import annotations
+
+from pathlib import Path
+import pygame
+
+
+WIDTH, HEIGHT = 1280, 720
+FPS = 60
+FLOOR_Y = int(HEIGHT * 0.72)
+
+
+def find_asset_file(filename: str) -> Path | None:
+    """프로젝트 내 여러 후보 폴더에서 스프라이트 시트 파일을 자동으로 찾습니다."""
+    base = Path(__file__).resolve().parent
+    candidates = [
+        base / filename,
+        base / "assets" / filename,
+        base / "assets" / "Guard" / filename,
+        base / "assets" / "Guards" / filename,
+        base / "game-test" / "assets" / filename,
+        base / "game-test" / "assets" / "Guard" / filename,
+        base / "map_beta" / "castle_game" / "assets" / filename,
+    ]
+    for path in candidates:
+        if path.exists():
+            return path
+
+    for found in base.rglob(filename):
+        return found
+    return None
+
+
+def slice_strip_by_cols(
+    sheet: pygame.Surface,
+    cols: int,
+    scale: float = 2.5,
+    flip_x: bool = False,
+) -> list[pygame.Surface]:
+    """가로 스트립 시트를 지정된 열(프레임) 개수로 균등 분할합니다."""
+    sheet_w, sheet_h = sheet.get_size()
+    safe_cols = max(1, cols)
+    frame_w = max(1, sheet_w // safe_cols)
+    frames: list[pygame.Surface] = []
+
+    for i in range(safe_cols):
+        x = i * frame_w
+        w = frame_w if i < safe_cols - 1 else max(1, sheet_w - x)
+        rect = pygame.Rect(x, 0, w, sheet_h)
+        frame = sheet.subsurface(rect).copy()
+        if flip_x:
+            frame = pygame.transform.flip(frame, True, False)
+        if scale != 1.0:
+            new_w = max(1, int(frame.get_width() * scale))
+            new_h = max(1, int(frame.get_height() * scale))
+            frame = pygame.transform.scale(frame, (new_w, new_h))
+        frames.append(frame)
+
+    return frames
+
+
+def build_fallback_frames(label: str, count: int, color: tuple[int, int, int], scale: float) -> list[pygame.Surface]:
+    """파일을 찾지 못했을 때 화면 테스트용 임시 프레임을 생성합니다."""
+    frames: list[pygame.Surface] = []
+    w, h = int(96 * scale), int(112 * scale)
+    for idx in range(count):
+        surf = pygame.Surface((w, h), pygame.SRCALPHA)
+        bob = (idx % 2) * 4
+        pygame.draw.rect(surf, color, (w // 4, 24 + bob, w // 2, h - 36), border_radius=8)
+        pygame.draw.circle(surf, (220, 225, 235), (w // 2, 24 + bob), max(10, w // 6))
+        frames.append(surf)
+    return frames
+
+
+class GuardSpriteTester:
+    def __init__(self, font: pygame.font.Font, small_font: pygame.font.Font):
+        self.font = font
+        self.small_font = small_font
+
+        self.idle_path = find_asset_file("Guard_idle.png")
+        self.walk_path = find_asset_file("Guard_walk.png")
+
+        self.idle_raw = pygame.image.load(str(self.idle_path)).convert_alpha() if self.idle_path else None
+        self.walk_raw = pygame.image.load(str(self.walk_path)).convert_alpha() if self.walk_path else None
+
+        # 이미지 시각 구조 기준 기본 프레임 수(Idle: 6프레임, Walk: 8프레임)
+        self.idle_cols = 6
+        self.walk_cols = 8
+        self.scale = 2.5
+        self.fps_anim = 10.0
+        self.flip_x = False
+        self.show_frame_boxes = True
+
+        self.state = "idle"  # "idle" | "walk"
+        self.facing = "right"  # "right" | "left"
+        self.x = float(WIDTH // 2 - 80)
+        self.move_speed = 220.0
+        self.frame_idx = 0
+        self.elapsed = 0.0
+
+        self.idle_frames: list[pygame.Surface] = []
+        self.walk_frames: list[pygame.Surface] = []
+        self.rebuild_frames()
+
+    def rebuild_frames(self) -> None:
+        if self.idle_raw is not None:
+            self.idle_frames = slice_strip_by_cols(
+                self.idle_raw, self.idle_cols, scale=self.scale, flip_x=self.flip_x
+            )
+        else:
+            self.idle_frames = build_fallback_frames("IDLE", self.idle_cols, (55, 95, 165), self.scale)
+
+        if self.walk_raw is not None:
+            self.walk_frames = slice_strip_by_cols(
+                self.walk_raw, self.walk_cols, scale=self.scale, flip_x=self.flip_x
+            )
+        else:
+            self.walk_frames = build_fallback_frames("WALK", self.walk_cols, (75, 130, 195), self.scale)
+
+        self.frame_idx = 0
+        self.elapsed = 0.0
+
+    def current_frames(self) -> list[pygame.Surface]:
+        frames = self.walk_frames if self.state == "walk" else self.idle_frames
+        if self.facing == "left":
+            return [pygame.transform.flip(f, True, False) for f in frames]
+        return frames
+
+    def handle_event(self, event: pygame.event.Event) -> None:
+        if event.type != pygame.KEYDOWN:
+            return
+
+        if event.key == pygame.K_1:
+            self.state = "idle"
+            self.frame_idx = 0
+            self.elapsed = 0.0
+        elif event.key == pygame.K_2:
+            self.state = "walk"
+            self.frame_idx = 0
+            self.elapsed = 0.0
+        elif event.key == pygame.K_SPACE:
+            self.state = "walk" if self.state == "idle" else "idle"
+            self.frame_idx = 0
+            self.elapsed = 0.0
+        elif event.key == pygame.K_f:
+            self.flip_x = not self.flip_x
+            self.rebuild_frames()
+        elif event.key == pygame.K_b:
+            self.show_frame_boxes = not self.show_frame_boxes
+        elif event.key == pygame.K_LEFTBRACKET:  # [ : Idle 프레임 수 감소
+            self.idle_cols = max(1, self.idle_cols - 1)
+            self.rebuild_frames()
+        elif event.key == pygame.K_RIGHTBRACKET:  # ] : Idle 프레임 수 증가
+            self.idle_cols = min(24, self.idle_cols + 1)
+            self.rebuild_frames()
+        elif event.key == pygame.K_MINUS:  # - : Walk 프레임 수 감소
+            self.walk_cols = max(1, self.walk_cols - 1)
+            self.rebuild_frames()
+        elif event.key == pygame.K_EQUALS:  # = / + : Walk 프레임 수 증가
+            self.walk_cols = min(24, self.walk_cols + 1)
+            self.rebuild_frames()
+        elif event.key == pygame.K_COMMA:  # , : 재생 속도 감소
+            self.fps_anim = max(2.0, round(self.fps_anim - 2.0, 1))
+        elif event.key == pygame.K_PERIOD:  # . : 재생 속도 증가
+            self.fps_anim = min(30.0, round(self.fps_anim + 2.0, 1))
+        elif event.key == pygame.K_r:
+            self.x = float(WIDTH // 2 - 80)
+            self.idle_cols = 6
+            self.walk_cols = 8
+            self.scale = 2.5
+            self.fps_anim = 10.0
+            self.flip_x = False
+            self.state = "idle"
+            self.facing = "right"
+            self.rebuild_frames()
+
+    def update(self, dt: float) -> None:
+        keys = pygame.key.get_pressed()
+        vx = 0.0
+        if keys[pygame.K_a]:
+            vx -= 1.0
+            self.facing = "left"
+        if keys[pygame.K_d]:
+            vx += 1.0
+            self.facing = "right"
+
+        if vx != 0.0:
+            self.state = "walk"
+            self.x += vx * self.move_speed * dt
+        elif keys[pygame.K_UP] or keys[pygame.K_DOWN]:
+            # 위/아래 방향키로 Idle/Walk 빠르게 전환 가능
+            pass
+
+        frames = self.current_frames()
+        if frames:
+            self.elapsed += dt
+            step = 1.0 / max(1.0, self.fps_anim)
+            while self.elapsed >= step:
+                self.elapsed -= step
+                self.frame_idx = (self.frame_idx + 1) % len(frames)
+
+        cur_frame = frames[self.frame_idx % len(frames)] if frames else None
+        if cur_frame:
+            self.x = max(20.0, min(float(WIDTH - cur_frame.get_width() - 20), self.x))
+
+    def draw(self, screen: pygame.Surface) -> None:
+        screen.fill((22, 24, 34))
+
+        # 바닥선
+        pygame.draw.line(screen, (125, 130, 155), (0, FLOOR_Y), (WIDTH, FLOOR_Y), 3)
+
+        frames = self.current_frames()
+        if frames:
+            sprite = frames[self.frame_idx % len(frames)]
+            draw_y = FLOOR_Y - sprite.get_height()
+            draw_rect = pygame.Rect(int(self.x), draw_y, sprite.get_width(), sprite.get_height())
+            screen.blit(sprite, draw_rect.topleft)
+
+            if self.show_frame_boxes:
+                pygame.draw.rect(screen, (110, 215, 180), draw_rect, 1)
+                bbox = sprite.get_bounding_rect()
+                if bbox.width > 0 and bbox.height > 0:
+                    abs_bbox = pygame.Rect(draw_rect.x + bbox.x, draw_rect.y + bbox.y, bbox.width, bbox.height)
+                    pygame.draw.rect(screen, (245, 200, 95), abs_bbox, 2)
+
+        # 상단 상태 정보 패널
+        info_box = pygame.Rect(20, 16, WIDTH - 40, 118)
+        pygame.draw.rect(screen, (30, 34, 48), info_box, border_radius=8)
+        pygame.draw.rect(screen, (95, 110, 145), info_box, 1, border_radius=8)
+
+        idle_status = str(self.idle_path) if self.idle_path else "미발견 (임시 프레임 사용 중)"
+        walk_status = str(self.walk_path) if self.walk_path else "미발견 (임시 프레임 사용 중)"
+
+        line1 = self.font.render(
+            f"상태: {self.state.upper()} | 방향: {self.facing} | 프레임: {self.frame_idx + 1}/{max(1, len(frames))} | 애니메이션 FPS: {self.fps_anim}",
+            True,
+            (245, 240, 215),
+        )
+        line2 = self.small_font.render(
+            f"Idle 시트: {idle_status} ({self.idle_cols}컷)   |   Walk 시트: {walk_status} ({self.walk_cols}컷)",
+            True,
+            (180, 205, 235),
+        )
+        line3 = self.small_font.render(
+            "조작: [A/D] 좌우 이동  |  [1] Idle  [2] Walk  [Space] 상태 토글  |  [[ / ]] Idle컷수  [- / =] Walk컷수  [, / .] 속도  [F] 좌우반전  [B] 박스  [R] 초기화",
+            True,
+            (160, 225, 185),
+        )
+
+        screen.blit(line1, (34, 28))
+        screen.blit(line2, (34, 62))
+        screen.blit(line3, (34, 94))
+
+        # 하단 전체 프레임 미리보기 스트립
+        strip_y = FLOOR_Y + 28
+        if frames:
+            preview_x = 30
+            for idx, f in enumerate(frames):
+                max_h = 120
+                ratio = min(1.0, max_h / max(1, f.get_height()))
+                pw = max(1, int(f.get_width() * ratio))
+                ph = max(1, int(f.get_height() * ratio))
+                thumb = pygame.transform.scale(f, (pw, ph))
+                if preview_x + pw > WIDTH - 30:
+                    break
+                is_cur = idx == (self.frame_idx % len(frames))
+                pygame.draw.rect(screen, (28, 32, 46), (preview_x - 3, strip_y - 3, pw + 6, ph + 6), border_radius=4)
+                screen.blit(thumb, (preview_x, strip_y))
+                pygame.draw.rect(
+                    screen,
+                    (250, 215, 95) if is_cur else (75, 85, 110),
+                    (preview_x - 3, strip_y - 3, pw + 6, ph + 6),
+                    2 if is_cur else 1,
+                    border_radius=4,
+                )
+                preview_x += pw + 12
+
+
+def main() -> None:
+    pygame.init()
+    screen = pygame.display.set_mode((WIDTH, HEIGHT))
+    pygame.display.set_caption("Guard 스프라이트 에셋 테스트")
+    clock = pygame.time.Clock()
+    font = pygame.font.SysFont("malgungothic", 20, bold=True)
+    small_font = pygame.font.SysFont("malgungothic", 15)
+
+    tester = GuardSpriteTester(font=font, small_font=small_font)
+
+    running = True
+    while running:
+        dt = clock.tick(FPS) / 1000.0
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                running = False
+            else:
+                tester.handle_event(event)
+
+        tester.update(dt)
+        tester.draw(screen)
+        pygame.display.flip()
+
+    pygame.quit()
+
+
+if __name__ == "__main__":
+    main()

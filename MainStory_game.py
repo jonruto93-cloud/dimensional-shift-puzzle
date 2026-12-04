@@ -5,6 +5,9 @@ from pathlib import Path
 from typing import Callable, Protocol
 import pygame
 
+from deduction_link_puzzle import DeductionLinkPuzzleScene
+from prologue_scene import PrologueConfig, PrologueScene
+
 
 # ==============================================================================
 # [공통 설정 영역] - 기준 해상도(1280x720) 및 전체화면/물리/애니메이션 상수
@@ -42,6 +45,7 @@ class PuzzleTrigger:
     puzzle_id: str
     required_clues: list[str] = field(default_factory=list)
     reward_clue_id: str | None = None
+    unlocks_door_id: str | None = None
 
 
 @dataclass
@@ -49,6 +53,7 @@ class PuzzleResult:
     puzzle_id: str
     cleared: bool
     unlocked_clues: list[str] = field(default_factory=list)
+    unlocked_doors: list[str] = field(default_factory=list)
     note: str = ""
 
 
@@ -66,6 +71,18 @@ DEFAULT_CLUE_CATALOG: dict[str, ClueData] = {
         title="파란 방의 수상한 흔적",
         summary="방 2의 초록 오브젝트에서 확인한 초기 조사 단서.",
         found_at="방 2 (파란 방)",
+    ),
+    "clue_cyanide_ledger": ClueData(
+        clue_id="clue_cyanide_ledger",
+        title="조작된 약품 장부",
+        summary="깨진 청색 약병과 서고 기록, 야간 증언을 연결해 규명한 독극물 핵심 증거.",
+        found_at="초지능 추론 (방 2)",
+    ),
+    "clue_secret_room_key": ClueData(
+        clue_id="clue_secret_room_key",
+        title="비밀 서재 개방 장치 해독",
+        summary="늑대 문양과 자작의 일기, 촛대와 반달 각인을 연결해 비밀의 방 봉인을 풀었다.",
+        found_at="초지능 추론 (비밀 문)",
     ),
 }
 
@@ -155,6 +172,9 @@ class DoorData:
     target_room_id: str
     spawn_x: float
     label: str = "이동 [W / ↑]"
+    locked: bool = False
+    puzzle_trigger: PuzzleTrigger | None = None
+    locked_label: str | None = None
 
 
 @dataclass
@@ -182,6 +202,18 @@ def create_test_rooms() -> dict[str, RoomData]:
         ],
         prompt="상호작용 [E]",
         clue_id="clue_test_01",
+    )
+    evidence_puzzle_prop = PropData(
+        prop_id="prop_evidence_board",
+        rect=pygame.Rect(420, DEFAULT_FLOOR_Y - prop_h, prop_w, prop_h),
+        lines=[
+            DialogueLine(speaker="player", text="흩어진 단서들을 초지능으로 연결하면 핵심 증거를 도출할 수 있겠어."),
+        ],
+        prompt="초지능 추론 : 증거 도출 [E]",
+        puzzle_trigger=PuzzleTrigger(
+            puzzle_id="puzzle_evidence_poison",
+            reward_clue_id="clue_cyanide_ledger",
+        ),
     )
 
     return {
@@ -213,9 +245,39 @@ def create_test_rooms() -> dict[str, RoomData]:
                     target_room_id="room_1",
                     spawn_x=980.0,
                     label="이전 방으로 이동 [W / ↑]",
+                ),
+                DoorData(
+                    door_id="door_r2_to_secret",
+                    rect=pygame.Rect(980, door_y, door_w, door_h),
+                    target_room_id="room_secret",
+                    spawn_x=200.0,
+                    label="비밀의 방으로 이동 [W / ↑]",
+                    locked=True,
+                    locked_label="잠긴 비밀 문 — 초지능 해제 [W / ↑]",
+                    puzzle_trigger=PuzzleTrigger(
+                        puzzle_id="puzzle_secret_library",
+                        reward_clue_id="clue_secret_room_key",
+                        unlocks_door_id="door_r2_to_secret",
+                    ),
+                ),
+            ],
+            props=[evidence_puzzle_prop, blue_room_clue_prop],
+        ),
+        "room_secret": RoomData(
+            room_id="room_secret",
+            name="방 3 (비밀의 방)",
+            bg_color=(46, 26, 56),
+            floor_y=DEFAULT_FLOOR_Y,
+            doors=[
+                DoorData(
+                    door_id="door_secret_to_r2",
+                    rect=pygame.Rect(200, door_y, door_w, door_h),
+                    target_room_id="room_2",
+                    spawn_x=940.0,
+                    label="파란 방으로 돌아가기 [W / ↑]",
                 )
             ],
-            props=[blue_room_clue_prop],
+            props=[],
         ),
     }
 
@@ -601,11 +663,26 @@ class ExplorationScene:
         self.sound.on_clue_acquired(clue_id)
         return True
 
+    def _unlock_door(self, door_id: str) -> bool:
+        for room in self.rooms.values():
+            for door in room.doors:
+                if door.door_id == door_id and door.locked:
+                    door.locked = False
+                    return True
+        return False
+
     def apply_puzzle_result(self, result: PuzzleResult) -> None:
         if result.cleared:
             for clue_id in result.unlocked_clues:
                 self._register_clue(clue_id, found_at=f"퍼즐 ({result.puzzle_id})")
-            self.status_banner = f"퍼즐 해결({result.puzzle_id})! 획득 단서: {result.unlocked_clues}"
+            opened_doors = [did for did in getattr(result, "unlocked_doors", []) if self._unlock_door(did)]
+            parts: list[str] = []
+            if result.unlocked_clues:
+                parts.append(f"획득 단서: {result.unlocked_clues}")
+            if opened_doors:
+                parts.append(f"개방된 문: {opened_doors}")
+            detail = " | ".join(parts) if parts else "완료"
+            self.status_banner = f"퍼즐 해결({result.puzzle_id})! {detail}"
         else:
             self.status_banner = f"퍼즐 미완료({result.puzzle_id})로 탐색 복귀"
 
@@ -643,6 +720,14 @@ class ExplorationScene:
         near_prop = self._find_nearby_prop(player_rect)
 
         if event.key in (pygame.K_UP, pygame.K_w) and near_door is not None and self.dialogue_index is None:
+            if near_door.locked:
+                if near_door.puzzle_trigger is not None:
+                    self.animator.set_state("idle")
+                    self.sound.on_puzzle_enter(near_door.puzzle_trigger.puzzle_id)
+                    return near_door.puzzle_trigger
+                self.status_banner = "잠겨 있는 문입니다."
+                return None
+
             target_room = self.rooms.get(near_door.target_room_id)
             if target_room is not None:
                 self.current_room_id = target_room.room_id
@@ -799,11 +884,14 @@ class ExplorationScene:
 
         for door in room.doors:
             is_near = near_door is not None and near_door.door_id == door.door_id
-            pygame.draw.rect(screen, (245, 245, 250), door.rect)
-            pygame.draw.rect(screen, (255, 220, 90) if is_near else (120, 125, 140), door.rect, 3)
+            fill_color = (118, 96, 128) if door.locked else (245, 245, 250)
+            border_color = (255, 195, 110) if (door.locked and is_near) else ((255, 220, 90) if is_near else (120, 125, 140))
+            pygame.draw.rect(screen, fill_color, door.rect)
+            pygame.draw.rect(screen, border_color, door.rect, 3)
 
             if is_near and self.dialogue_index is None and not self.inventory_open and not self.paused_settings_open:
-                prompt_surf = self.font.render(door.label, True, (255, 240, 140))
+                door_prompt = (door.locked_label or "잠긴 문") if door.locked else door.label
+                prompt_surf = self.font.render(door_prompt, True, (255, 220, 140) if door.locked else (255, 240, 140))
                 px = door.rect.centerx - prompt_surf.get_width() // 2
                 py = door.rect.top - 30
                 screen.blit(prompt_surf, (px, py))
@@ -894,7 +982,7 @@ def load_animator(asset_dir: Path = ASSET_DIR) -> CharacterAnimator:
 
 def assemble_game(font: pygame.font.Font) -> GameAssembly:
     rooms = create_test_rooms()
-    puzzle_scene: PuzzleSceneProtocol = DummyPuzzleScene(font)
+    puzzle_scene: PuzzleSceneProtocol = DeductionLinkPuzzleScene(font, overlay=True)
     theme = UITheme()
     sound = SoundHooks()
 
@@ -931,18 +1019,37 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
         title_font=title_font,
         animator=animator,
     )
-
-    exploration = ExplorationScene(
-        rooms=assembly.rooms,
-        animator=animator,
+    prologue = PrologueScene(
         font=font,
         title_font=title_font,
+        animator=animator,
         theme=assembly.theme,
-        sound=assembly.sound,
-        settings=settings,
+        config=PrologueConfig(
+            width=WIDTH,
+            height=HEIGHT,
+            floor_y=DEFAULT_FLOOR_Y,
+            frame_w=FRAME_W,
+            frame_h=FRAME_H,
+            scale=SCALE,
+            asset_dir=BASE_DIR / "assets",
+        ),
     )
+
+    def create_exploration() -> ExplorationScene:
+        animator.set_state("idle", "right")
+        return ExplorationScene(
+            rooms=assembly.rooms,
+            animator=animator,
+            font=font,
+            title_font=title_font,
+            theme=assembly.theme,
+            sound=assembly.sound,
+            settings=settings,
+        )
+
+    exploration = create_exploration()
     puzzle_scene = assembly.puzzle_scene
-    scene_mode = "title"  # "title" | "exploration" | "puzzle"
+    scene_mode = "title"  # "title" | "prologue" | "exploration" | "puzzle"
 
     running = True
     while running:
@@ -960,18 +1067,15 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
             if scene_mode == "title":
                 action = title_menu.handle_event(event)
                 if action == "start":
-                    exploration = ExplorationScene(
-                        rooms=assembly.rooms,
-                        animator=animator,
-                        font=font,
-                        title_font=title_font,
-                        theme=assembly.theme,
-                        sound=assembly.sound,
-                        settings=settings,
-                    )
-                    scene_mode = "exploration"
+                    prologue.start()
+                    scene_mode = "prologue"
                 elif action == "quit":
                     running = False
+
+            elif scene_mode == "prologue":
+                if prologue.handle_event(event):
+                    exploration = create_exploration()
+                    scene_mode = "exploration"
 
             elif scene_mode == "exploration":
                 trigger = exploration.handle_event(event, toggle_fullscreen)
@@ -988,10 +1092,19 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
         if scene_mode == "title":
             title_menu.update(dt)
             title_menu.draw(screen)
+        elif scene_mode == "prologue":
+            if prologue.update(dt):
+                exploration = create_exploration()
+                scene_mode = "exploration"
+                exploration.draw(screen)
+            else:
+                prologue.draw(screen)
         elif scene_mode == "exploration":
             exploration.update(dt)
             exploration.draw(screen)
         elif scene_mode == "puzzle":
+            if getattr(puzzle_scene, "is_overlay", False):
+                exploration.draw(screen)
             puzzle_scene.update(dt)
             puzzle_scene.draw(screen)
 
