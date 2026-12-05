@@ -171,7 +171,6 @@ def wrap_text(font: pygame.font.Font, text: str, max_width: int) -> list[str]:
                 lines.append(current)
                 current = ""
 
-            # 공백 없는 긴 토큰이 max_width를 넘는 경우 문자 단위로 분할
             if font.size(word)[0] <= max_width:
                 current = word
             else:
@@ -241,7 +240,7 @@ class DefaultDialogueBoxRenderer:
         is_player = step.speaker == "player"
         border_color = (255, 220, 128) if is_player else (195, 210, 232)
         speaker_color = (255, 224, 138) if is_player else (185, 218, 250)
-        text_color = self.theme.text_color if self.theme is not None else (242, 244, 250)
+        text_color = getattr(self.theme, "text_color", (242, 244, 250)) if self.theme is not None else (242, 244, 250)
 
         pygame.draw.rect(screen, border_color, box_rect, 2)
 
@@ -291,7 +290,6 @@ def _build_placeholder_frames(
     w = int(frame_w * scale)
     h = int(frame_h * scale)
     surf = pygame.Surface((w, h), pygame.SRCALPHA)
-    # 128x128 기준 캐릭터 하단(y=58..128) 비율에 맞춘 단순 도형 폴백
     torso = pygame.Rect(int(w * 0.36), int(h * 0.56), int(w * 0.28), int(h * 0.34))
     head_center = (w // 2, int(h * 0.49))
     pygame.draw.rect(surf, body_color, torso, border_radius=6)
@@ -426,6 +424,30 @@ def _load_background_image(
     return fallback_surface, False
 
 
+def _resolve_gangster_dir(asset_dir: Path) -> Path:
+    candidates = [
+        asset_dir / "characters" / "Gangsters_1",
+        asset_dir / "Gangsters_1",
+        DEFAULT_GANGSTER_DIR,
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return candidates[0]
+
+
+def _resolve_prologue_dir(asset_dir: Path) -> Path:
+    candidates = [
+        asset_dir / "map" / "prologue",
+        asset_dir / "prologue",
+        DEFAULT_PROLOGUE_DIR,
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return candidates[0]
+
+
 # ==============================================================================
 # [프롤로그 씬]
 # ==============================================================================
@@ -457,8 +479,9 @@ class PrologueScene:
             else DefaultDialogueBoxRenderer(font, self.width, self.height, theme=theme)
         )
 
-        self.gangster_dir = self.config.asset_dir / "Gangsters_1"
-        self.prologue_dir = self.config.asset_dir / "prologue"
+        # 새 에셋 폴더 구조(assets/characters/Gangsters_1, assets/map/prologue) 기준 연결
+        self.gangster_dir = _resolve_gangster_dir(self.config.asset_dir)
+        self.prologue_dir = _resolve_prologue_dir(self.config.asset_dir)
 
         fallback_office = _build_fallback_office_bg(self.width, self.height, self.config.floor_y)
         self.office_bg, self._has_office_asset = _load_background_image(
@@ -481,7 +504,6 @@ class PrologueScene:
         self.player_animator = self._create_player_animator(animator)
         self.servant_animator = self._create_servant_animator(self.player_animator)
 
-        # 대사 스크립트 (외부 주입 또는 기본 확정 스크립트 사용)
         self.office_intro_steps: tuple[PrologueDialogueStep, ...] = OFFICE_INTRO_DIALOGUE
         self.office_dialogue_steps: tuple[PrologueDialogueStep, ...] = OFFICE_REQUEST_DIALOGUE
 
