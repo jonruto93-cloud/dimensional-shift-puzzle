@@ -22,10 +22,10 @@ SCALE = 2.0               # MainStory_game.py 와 동일한 2배율 (256x256)
 BASE_DIR = Path(__file__).resolve().parent
 
 # 에셋 경로 설정 (올려주신 사진을 응용해 생성한 Detective_Custom & Gangsters_1 연동)
-CUSTOM_DETECTIVE_DIR = BASE_DIR / "assets" / "Detective_Custom"
-GANGSTER_CHAR_DIR = BASE_DIR / "assets" / "Gangsters_1"
+CUSTOM_DETECTIVE_DIR = BASE_DIR / "assets" / "characters" / "Detective_Custom"
+GANGSTER_CHAR_DIR = BASE_DIR / "assets" / "characters" / "Gangsters_1"
 MAP_ASSET_DIR = BASE_DIR / "map_beta" / "castle_game" / "assets" / "Map"
-UI_ASSET_DIR = BASE_DIR / "assets" / "UI"
+UI_ASSET_DIR = BASE_DIR / "assets" / "ui"
 
 # 패럴랙스 배경 레이어 스펙 (Plan_1~4.png)
 LAYER_SPECS: list[tuple[str, float]] = [

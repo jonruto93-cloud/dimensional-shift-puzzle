@@ -12,9 +12,9 @@ import pygame
 
 
 BASE_DIR = Path(__file__).resolve().parent
-SRC_IMG_PATH = BASE_DIR / "assets" / "UI" / "detective_sheet.jpg"
-OUT_DIR = BASE_DIR / "assets" / "Detective_Custom"
-GANGSTER_DIR = BASE_DIR / "assets" / "Gangsters_1"
+SRC_IMG_PATH = BASE_DIR / "assets" / "ui" / "detective_sheet.jpg"
+OUT_DIR = BASE_DIR / "assets" / "characters" / "Detective_Custom"
+GANGSTER_DIR = BASE_DIR / "assets" / "characters" / "Gangsters_1"
 
 FRAME_W, FRAME_H = 128, 128
 

@@ -24,8 +24,8 @@ IDLE_FRAME_NUMBER = 8          # 멈춰 있을 때 보여줄 프레임 번호 (r
 WALK_FRAME_DURATION = 0.07     # 걷기 프레임 간격(초) - 작을수록 빠르게 걷는 모션
 
 BASE_DIR = Path(__file__).resolve().parent
-CHAR_DIR = BASE_DIR / "assets" / "Character"   # <- run1.png ~ run8.png 를 여기에 넣으세요
-MAP_ASSET_DIR = BASE_DIR / "assets" / "Map"   # <- Plan_1~4.png 를 여기에 넣으세요
+CHAR_DIR = BASE_DIR / "assets" / "characters"   # <- run1.png ~ run8.png 를 여기에 넣으세요
+MAP_ASSET_DIR = BASE_DIR / "assets" / "map"   # <- Plan_1~4.png 를 여기에 넣으세요
 
 # 패럴랙스 레이어 구성 (뒤 → 앞 순서)
 # factor: 0 = 화면에 고정, 1 = 월드와 같은 속도(지면), 작을수록 멀리 있는 것처럼 느리게 움직임

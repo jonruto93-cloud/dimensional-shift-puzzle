@@ -19,7 +19,7 @@ def find_asset_file(filename: str) -> Path | None:
         base / "assets" / "Guards" / filename,
         base / "game-test" / "assets" / filename,
         base / "game-test" / "assets" / "Guard" / filename,
-        base / "map_beta" / "castle_game" / "assets" / filename,
+        base / "assets" / "map" / filename,
     ]
     for path in candidates:
         if path.exists():

@@ -23,7 +23,7 @@ FRAME_H = 128
 SCALE = 2.0
 
 BASE_DIR = Path(__file__).resolve().parent
-ASSET_DIR = BASE_DIR / "assets" / "Gangsters_1"
+ASSET_DIR = BASE_DIR / "assets" / "characters" / "Gangsters_1"
 
 
 @dataclass
@@ -283,8 +283,360 @@ def create_test_rooms() -> dict[str, RoomData]:
 
 
 # ==============================================================================
-# [애니메이션 영역]
+# [새 성채 맵 데이터 - 20개 방 배경, 화면 끝 통로 이동, 잠긴 문, 비밀 지하실]
+# 기존 create_test_rooms() 및 ExplorationScene 은 그대로 유지됨.
 # ==============================================================================
+from dataclasses import dataclass, field
+
+
+@dataclass
+class CastleRoomData(RoomData):
+    """성채 맵 방 데이터 - 화면 끝 좌우 이동 및 잠긴 출구 지원"""
+    exit_left: str | None = None        # 왼쪽 화면 끝으로 이동할 방 ID
+    exit_right: str | None = None       # 오른쪽 화면 끝으로 이동할 방 ID
+    world_w: int = WIDTH * 3            # 방의 월드 가로 길이
+    locked_exits: dict[str, PuzzleTrigger] = field(default_factory=dict)
+
+
+def _load_room_bg(filename: str) -> pygame.Surface | None:
+    """assets/map/rooms/ 에서 배경 이미지 로드"""
+    path = BASE_DIR / "assets" / "map" / "rooms" / filename
+    if path.exists():
+        try:
+            return pygame.image.load(str(path)).convert()
+        except (pygame.error, OSError):
+            return None
+    return None
+
+
+def create_castle_map_rooms() -> dict[str, CastleRoomData]:
+    """20개 방 배경으로 구성된 성채 맵 데이터 생성. 시작 방: lobby_a"""
+    door_w, door_h = 72, 124
+    door_y = DEFAULT_FLOOR_Y - door_h
+
+    puzzle_office_b = PuzzleTrigger(
+        puzzle_id="puzzle_office_b_locked",
+        required_clues=["clue_test_01"],
+        reward_clue_id=None,
+        unlocks_door_id="door_office_b",
+    )
+    puzzle_basement = PuzzleTrigger(
+        puzzle_id="puzzle_basement_secret",
+        required_clues=["clue_secret_room_key"],
+        reward_clue_id=None,
+        unlocks_door_id="door_basement",
+    )
+
+    def room(room_id: str, name: str, bg_file: str, **kwargs) -> CastleRoomData:
+        bg_image = _load_room_bg(bg_file) if bg_file else None
+        return CastleRoomData(
+            room_id=room_id,
+            name=name,
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=bg_image,
+            **kwargs,
+        )
+
+    rooms: dict[str, CastleRoomData] = {
+        # ===== 메인 복도 (화면 끝 좌우 이동) =====
+        "hall_w": CastleRoomData(
+            room_id="hall_w",
+            name="서쪽 홀",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("hall_w.png"),
+            exit_right="lobby_a",
+            world_w=WIDTH * 3,
+            doors=[
+                DoorData(
+                    door_id="door_hall_w_to_kitchen",
+                    rect=pygame.Rect(900, door_y, door_w, door_h),
+                    target_room_id="kitchen",
+                    spawn_x=200.0,
+                    label="주방으로 이동 [W / ↑]",
+                ),
+            ],
+        ),
+        "lobby_a": CastleRoomData(
+            room_id="lobby_a",
+            name="로비 A (시작)",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("lobby_a.png"),
+            exit_left="hall_w",
+            exit_right="lobby_b",
+            world_w=WIDTH * 3,
+            doors=[
+                DoorData(
+                    door_id="door_lobby_a_to_office_a",
+                    rect=pygame.Rect(700, door_y, door_w, door_h),
+                    target_room_id="office_a",
+                    spawn_x=200.0,
+                    label="사무실로 이동 [W / ↑]",
+                ),
+            ],
+        ),
+        "lobby_b": CastleRoomData(
+            room_id="lobby_b",
+            name="로비 B",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("lobby_b.png"),
+            exit_left="lobby_a",
+            exit_right="lobby_c",
+            world_w=WIDTH * 3,
+            doors=[
+                DoorData(
+                    door_id="door_lobby_b_to_hall_c",
+                    rect=pygame.Rect(600, door_y, door_w, door_h),
+                    target_room_id="hall_c",
+                    spawn_x=200.0,
+                    label="중앙 홀로 이동 [W / ↑]",
+                ),
+            ],
+        ),
+        "lobby_c": CastleRoomData(
+            room_id="lobby_c",
+            name="로비 C",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("lobby_c.png"),
+            exit_left="lobby_b",
+            exit_right="hall_e1",
+            world_w=WIDTH * 3,
+        ),
+        "hall_e1": CastleRoomData(
+            room_id="hall_e1",
+            name="동쪽 홀 1",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("hall_e1.png"),
+            exit_left="lobby_c",
+            exit_right="hall_e2",
+            world_w=WIDTH * 3,
+            doors=[
+                DoorData(
+                    door_id="door_hall_e1_to_office_a",
+                    rect=pygame.Rect(750, door_y, door_w, door_h),
+                    target_room_id="office_a",
+                    spawn_x=200.0,
+                    label="사무실로 이동 [W / ↑]",
+                ),
+            ],
+        ),
+        "hall_e2": CastleRoomData(
+            room_id="hall_e2",
+            name="동쪽 홀 2",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("hall_e2.png"),
+            exit_left="hall_e1",
+            exit_right="garden_gate",
+            world_w=WIDTH * 3,
+        ),
+        "garden_gate": CastleRoomData(
+            room_id="garden_gate",
+            name="정원 문",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("garden_gate.png"),
+            exit_left="hall_e2",
+            world_w=WIDTH * 3,
+        ),
+
+        # ===== 서쪽 분기 (주방, 비밀 지하실) =====
+        "kitchen": CastleRoomData(
+            room_id="kitchen",
+            name="주방",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("kitchen.png"),
+            exit_left="basement",
+            exit_right="hall_w",
+            world_w=WIDTH * 3,
+            doors=[
+                DoorData(
+                    door_id="door_kitchen_to_basement",
+                    rect=pygame.Rect(100, door_y, door_w, door_h),
+                    target_room_id="basement",
+                    spawn_x=200.0,
+                    label="비밀 지하실로 이동 [W / ↑]",
+                    locked=True,
+                    locked_label="비밀 지하실 — 해금된 단서가 필요합니다 [W / ↑]",
+                    puzzle_trigger=puzzle_basement,
+                ),
+            ],
+        ),
+        "basement": CastleRoomData(
+            room_id="basement",
+            name="비밀 지하실",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("basement.png"),
+            exit_right="kitchen",
+            world_w=WIDTH * 3,
+        ),
+
+        # ===== 로비 B 분기 (중앙 홀, 객실 C) =====
+        "hall_c": CastleRoomData(
+            room_id="hall_c",
+            name="중앙 홀",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("hall_c.png"),
+            world_w=WIDTH * 3,
+            doors=[
+                DoorData(
+                    door_id="door_hall_c_to_lobby_b",
+                    rect=pygame.Rect(200, door_y, door_w, door_h),
+                    target_room_id="lobby_b",
+                    spawn_x=200.0,
+                    label="로비 B로 돌아가기 [W / ↑]",
+                ),
+                DoorData(
+                    door_id="door_hall_c_to_guest_c1",
+                    rect=pygame.Rect(350, door_y, door_w, door_h),
+                    target_room_id="guest_c1",
+                    spawn_x=200.0,
+                    label="객실 C1로 이동 [W / ↑]",
+                ),
+                DoorData(
+                    door_id="door_hall_c_to_guest_c2",
+                    rect=pygame.Rect(500, door_y, door_w, door_h),
+                    target_room_id="guest_c2",
+                    spawn_x=200.0,
+                    label="객실 C2로 이동 [W / ↑]",
+                ),
+                DoorData(
+                    door_id="door_hall_c_to_guest_c3",
+                    rect=pygame.Rect(650, door_y, door_w, door_h),
+                    target_room_id="guest_c3",
+                    spawn_x=200.0,
+                    label="객실 C3로 이동 [W / ↑]",
+                ),
+            ],
+        ),
+        "guest_c1": CastleRoomData(
+            room_id="guest_c1",
+            name="객실 C1",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("guest_c1.png"),
+            world_w=WIDTH * 2,
+        ),
+        "guest_c2": CastleRoomData(
+            room_id="guest_c2",
+            name="객실 C2",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("guest_c2.png"),
+            world_w=WIDTH * 2,
+        ),
+        "guest_c3": CastleRoomData(
+            room_id="guest_c3",
+            name="객실 C3",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("guest_c3.png"),
+            world_w=WIDTH * 2,
+        ),
+
+        # ===== 동쪽 분기 (사무실 A/B, 하인 구역, 객실) =====
+        "office_a": CastleRoomData(
+            room_id="office_a",
+            name="사무실 A",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("office_a.png"),
+            world_w=WIDTH * 3,
+            doors=[
+                DoorData(
+                    door_id="door_office_a_to_office_b",
+                    rect=pygame.Rect(850, door_y, door_w, door_h),
+                    target_room_id="office_b",
+                    spawn_x=200.0,
+                    label="사무실 B로 이동 [W / ↑]",
+                    locked=True,
+                    locked_label="사무실 B — 잠김 [W / ↑]",
+                    puzzle_trigger=puzzle_office_b,
+                ),
+                DoorData(
+                    door_id="door_office_a_to_guest_blue",
+                    rect=pygame.Rect(300, door_y, door_w, door_h),
+                    target_room_id="guest_room_blue",
+                    spawn_x=200.0,
+                    label="객실 (파랑)로 이동 [W / ↑]",
+                ),
+                DoorData(
+                    door_id="door_office_a_to_guest_green",
+                    rect=pygame.Rect(450, door_y, door_w, door_h),
+                    target_room_id="guest_room_green",
+                    spawn_x=200.0,
+                    label="객실 (초록)로 이동 [W / ↑]",
+                ),
+                DoorData(
+                    door_id="door_office_a_to_guest_red",
+                    rect=pygame.Rect(600, door_y, door_w, door_h),
+                    target_room_id="guest_room_red",
+                    spawn_x=200.0,
+                    label="객실 (빨강)로 이동 [W / ↑]",
+                ),
+            ],
+        ),
+        "office_b": CastleRoomData(
+            room_id="office_b",
+            name="사무실 B (잠김)",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("office_b.png"),
+            world_w=WIDTH * 2,
+        ),
+        "office_a_open": CastleRoomData(
+            room_id="office_a_open",
+            name="사무실 A (해제됨)",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("office_a_open.png"),
+            world_w=WIDTH * 3,
+        ),
+        "servants": CastleRoomData(
+            room_id="servants",
+            name="하인 구역",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("servants.png"),
+            world_w=WIDTH * 2,
+        ),
+
+        # ===== 객실 분기 =====
+        "guest_room_blue": CastleRoomData(
+            room_id="guest_room_blue",
+            name="객실 (파랑)",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("guest_room_blue.png"),
+            world_w=WIDTH * 2,
+        ),
+        "guest_room_green": CastleRoomData(
+            room_id="guest_room_green",
+            name="객실 (초록)",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("guest_room_green.png"),
+            world_w=WIDTH * 2,
+        ),
+        "guest_room_red": CastleRoomData(
+            room_id="guest_room_red",
+            name="객실 (빨강)",
+            bg_color=(28, 26, 32),
+            floor_y=DEFAULT_FLOOR_Y,
+            bg_image=_load_room_bg("guest_room_red.png"),
+            world_w=WIDTH * 2,
+        ),
+    }
+
+    return rooms
 def slice_strip(sheet: pygame.Surface, frame_w: int, frame_h: int, scale: float = 1.0) -> list[pygame.Surface]:
     sheet_w, sheet_h = sheet.get_size()
     cols = max(1, sheet_w // frame_w)
@@ -953,6 +1305,359 @@ class ExplorationScene:
 
 
 # ==============================================================================
+# [새 성채 탐색 씬 - 화면 끝 통로 이동, 잠긴 문, 비밀 지하실 지원]
+# ==============================================================================
+class CastleExplorationScene:
+    """성채 맵 탐색 씬 - 화면 끝 좌우 통로, 잠긴 문(퍼즐), 비밀 지하실 해금"""
+
+    def __init__(
+        self,
+        rooms: dict[str, CastleRoomData],
+        animator: CharacterAnimator,
+        font: pygame.font.Font,
+        title_font: pygame.font.Font,
+        theme: UITheme,
+        sound: SoundHooks,
+        settings: GameSettings,
+        start_room_id: str = "lobby_a",
+        start_x: float = 200.0,
+    ):
+        self.rooms = rooms
+        self.animator = animator
+        self.font = font
+        self.title_font = title_font
+        self.theme = theme
+        self.sound = sound
+        self.settings = settings
+
+        self.current_room_id = start_room_id
+        self.draw_w, self.draw_h = self.animator.get_current_frame().get_size()
+        self.x = start_x
+        self.y = float(self.current_room.floor_y - self.draw_h)
+
+        self.active_prop: PropData | None = None
+        self.dialogue_index: int | None = None
+        self.collected_clues: set[str] = set()
+        self.status_banner: str = ""
+        self.unlocked_rooms: set[str] = set()
+
+        self.clue_catalog: dict[str, ClueData] = dict(DEFAULT_CLUE_CATALOG)
+        self.clue_order: list[str] = []
+        self.inventory_open: bool = False
+        self.selected_clue_idx: int = 0
+
+        self.paused_settings_open: bool = False
+        self.settings_screen = SettingsScreen(font, title_font, settings)
+
+    @property
+    def current_room(self) -> CastleRoomData:
+        return self.rooms[self.current_room_id]
+
+    def _player_rect(self) -> pygame.Rect:
+        return pygame.Rect(int(self.x), int(self.y), self.draw_w, self.draw_h)
+
+    def _find_nearby_door(self, player_rect: pygame.Rect) -> DoorData | None:
+        for door in self.current_room.doors:
+            if player_rect.colliderect(door.rect):
+                return door
+        return None
+
+    def _reset_dialogue(self) -> None:
+        self.active_prop = None
+        self.dialogue_index = None
+
+    def _register_clue(self, clue_id: str, found_at: str = "") -> bool:
+        if not clue_id or clue_id in self.collected_clues:
+            return False
+        self.collected_clues.add(clue_id)
+        self.clue_order.append(clue_id)
+        if clue_id not in self.clue_catalog:
+            self.clue_catalog[clue_id] = ClueData(
+                clue_id=clue_id, title=clue_id,
+                summary="상세 설명이 아직 등록되지 않은 단서입니다.", found_at=found_at,
+            )
+        elif found_at and not self.clue_catalog[clue_id].found_at:
+            self.clue_catalog[clue_id].found_at = found_at
+        self.sound.on_clue_acquired(clue_id)
+        return True
+
+    def _unlock_room(self, room_id: str) -> bool:
+        if room_id in self.rooms and room_id not in self.unlocked_rooms:
+            self.unlocked_rooms.add(room_id)
+            return True
+        return False
+
+    def apply_puzzle_result(self, result: PuzzleResult) -> None:
+        """퍼즐 씬 완료 후 결과 처리 - 단서 획득 및 방 해금"""
+        if result.cleared:
+            for clue_id in result.unlocked_clues:
+                self._register_clue(clue_id, found_at=f"퍼즐 ({result.puzzle_id})")
+            # 잠긴 문 해금 (unlocks_door_id가 있는 경우)
+            door_id = getattr(result, "unlocks_door_id", None)
+            if door_id == "door_office_b":
+                self._unlock_room("office_b")
+                self.status_banner = "사무실 B가 해금되었습니다!"
+            elif door_id == "door_basement":
+                self._unlock_room("basement")
+                self.status_banner = "비밀 지하실이 해금되었습니다!"
+            unlocked_doors = [did for did in getattr(result, "unlocked_doors", [])]
+            parts: list[str] = []
+            if result.unlocked_clues:
+                parts.append(f"획득 단서: {result.unlocked_clues}")
+            if unlocked_doors:
+                parts.append(f"해금된 문: {unlocked_doors}")
+            detail = " | ".join(parts) if parts else "완료"
+            self.status_banner = f"퍼즐 해결({result.puzzle_id})! {detail}"
+        else:
+            self.status_banner = f"퍼즐 미완료({result.puzzle_id})로 탐색 복귀"
+
+    def _try_edge_transition(self, direction: str) -> PuzzleTrigger | None:
+        """화면 끝 좌우 통로 이동. 잠긴 경우 퍼즐 트리거 반환, None이면 이동 가능/아무일 없음."""
+        room = self.current_room
+        target: str | None = None
+        trigger: PuzzleTrigger | None = None
+
+        if direction == "left":
+            target = room.exit_left
+            trigger = room.locked_exits.get("left")
+        elif direction == "right":
+            target = room.exit_right
+            trigger = room.locked_exits.get("right")
+
+        if target is None:
+            return None
+
+        if trigger is not None:
+            if target in self.unlocked_rooms:
+                pass
+            elif "clue_secret_room_key" in self.collected_clues and "basement" in target:
+                self._unlock_room(target)
+            else:
+                self.status_banner = f"잠긴 통로: {trigger.title}"
+                self.sound.on_puzzle_enter(trigger.puzzle_id)
+                return trigger
+
+        target_room = self.rooms.get(target)
+        if target_room is not None:
+            if direction == "left":
+                self.x = float(target_room.world_w - self.draw_w - 40)
+            else:
+                self.x = 40.0
+            self.current_room_id = target
+            self.y = float(target_room.floor_y - self.draw_h)
+            self.animator.set_state("idle")
+            self._reset_dialogue()
+            self.sound.on_door_enter()
+
+        return None
+
+    def handle_event(
+        self,
+        event: pygame.event.Event,
+        on_toggle_fullscreen: Callable[[], None],
+    ) -> PuzzleTrigger | None:
+        if self.paused_settings_open:
+            action = self.settings_screen.handle_event(event, on_toggle_fullscreen)
+            if action == "resume":
+                self.paused_settings_open = False
+            return None
+
+        if event.type != pygame.KEYDOWN:
+            return None
+
+        if event.key == pygame.K_i and self.dialogue_index is None:
+            self.inventory_open = not self.inventory_open
+            return None
+
+        if self.inventory_open:
+            if event.key == pygame.K_ESCAPE:
+                self.inventory_open = False
+            elif event.key in (pygame.K_UP, pygame.K_w) and self.clue_order:
+                self.selected_clue_idx = (self.selected_clue_idx - 1) % len(self.clue_order)
+            elif event.key in (pygame.K_DOWN, pygame.K_s) and self.clue_order:
+                self.selected_clue_idx = (self.selected_clue_idx + 1) % len(self.clue_order)
+            return None
+
+        player_rect = self._player_rect()
+        near_door = self._find_nearby_door(player_rect)
+
+        if event.key in (pygame.K_UP, pygame.K_w) and near_door is not None and self.dialogue_index is None:
+            if near_door.locked:
+                if near_door.puzzle_trigger is not None:
+                    self.animator.set_state("idle")
+                    self.sound.on_puzzle_enter(near_door.puzzle_trigger.puzzle_id)
+                    self.status_banner = f"잠긴 문: {near_door.locked_label or '해금 필요'}"
+                    return near_door.puzzle_trigger
+                self.status_banner = "잠겨 있는 문입니다."
+                return None
+
+            target_room = self.rooms.get(near_door.target_room_id)
+            if target_room is not None:
+                if near_door.target_room_id == "basement" and "basement" not in self.unlocked_rooms:
+                    if "clue_secret_room_key" in self.collected_clues:
+                        self._unlock_room("basement")
+                    else:
+                        self.status_banner = "비밀 지하실 — 해금된 단서가 필요합니다."
+                        return None
+
+                self.current_room_id = near_door.target_room_id
+                self.x = max(0.0, min(target_room.world_w - self.draw_w, near_door.spawn_x))
+                self.y = float(target_room.floor_y - self.draw_h)
+                self.animator.set_state("idle")
+                self._reset_dialogue()
+                self.sound.on_door_enter()
+            return None
+
+        if event.key == pygame.K_e:
+            if near_door is not None and near_door.locked:
+                self.status_banner = near_door.locked_label or "잠긴 문입니다."
+                return None
+            return None
+
+        if event.key == pygame.K_ESCAPE:
+            if self.dialogue_index is not None:
+                self._reset_dialogue()
+            else:
+                self.animator.set_state("idle")
+                self.paused_settings_open = True
+                self.settings_screen.selected_idx = 0
+
+        return None
+
+    def update(self, dt: float) -> None:
+        if self.paused_settings_open:
+            return
+
+        if self.inventory_open:
+            self.animator.set_state("idle")
+            self.animator.update(dt)
+            return
+
+        keys = pygame.key.get_pressed()
+        move_x = 0.0
+        if keys[pygame.K_LEFT] or keys[pygame.K_a]:
+            move_x -= 1.0
+        if keys[pygame.K_RIGHT] or keys[pygame.K_d]:
+            move_x += 1.0
+
+        if self.dialogue_index is not None:
+            move_x = 0.0
+
+        if move_x < 0:
+            self.animator.set_state("walk", "left")
+        elif move_x > 0:
+            self.animator.set_state("walk", "right")
+        else:
+            self.animator.set_state("idle")
+
+        self.x += move_x * MOVE_SPEED * dt
+
+        room = self.current_room
+        if move_x < 0 and self.x <= 0 and room.exit_left:
+            self._try_edge_transition("left")
+        elif move_x > 0 and self.x + self.draw_w >= room.world_w and room.exit_right:
+            self._try_edge_transition("right")
+
+        self.x = max(0.0, min(room.world_w - self.draw_w, self.x))
+        self.y = float(room.floor_y - self.draw_h)
+        self.animator.update(dt)
+
+    def draw(self, screen: pygame.Surface) -> None:
+        room = self.current_room
+        player_rect = self._player_rect()
+        near_door = self._find_nearby_door(player_rect)
+
+        if room.bg_image is not None:
+            screen.blit(room.bg_image, (0, 0))
+        else:
+            screen.fill(room.bg_color)
+        pygame.draw.line(screen, (150, 155, 175), (0, room.floor_y), (WIDTH, room.floor_y), 3)
+
+        for door in room.doors:
+            is_near = near_door is not None and near_door.door_id == door.door_id
+            fill_color = (118, 96, 128) if door.locked else (245, 245, 250)
+            border_color = (255, 195, 110) if (door.locked and is_near) else ((255, 220, 90) if is_near else (120, 125, 140))
+            pygame.draw.rect(screen, fill_color, door.rect)
+            pygame.draw.rect(screen, border_color, door.rect, 3)
+
+            if is_near and self.dialogue_index is None and not self.inventory_open and not self.paused_settings_open:
+                door_prompt = (door.locked_label or "잠긴 문") if door.locked else door.label
+                prompt_surf = self.font.render(door_prompt, True, (255, 220, 140) if door.locked else (255, 240, 140))
+                px = door.rect.centerx - prompt_surf.get_width() // 2
+                py = door.rect.top - 30
+                screen.blit(prompt_surf, (px, py))
+
+        if room.exit_left and self.x <= 60:
+            hint = self.font.render("← 좌측 통로로 이동", True, (200, 220, 255))
+            screen.blit(hint, (20, room.floor_y - 60))
+        if room.exit_right and self.x + self.draw_w >= room.world_w - 60:
+            hint = self.font.render("우측 통로로 이동 →", True, (200, 220, 255))
+            screen.blit(hint, (WIDTH - hint.get_width() - 20, room.floor_y - 60))
+
+        current_sprite = self.animator.get_current_frame()
+        screen.blit(current_sprite, (int(self.x), int(self.y)))
+
+        info_text = self.font.render(
+            f"{room.name} | 이동: ←/→(A/D) | 통로: 화면 끝 | 문: W/↑ | 단서: I | 설정: ESC | 화면: F11",
+            True,
+            self.theme.hud_text_color,
+        )
+        screen.blit(info_text, (20, 20))
+
+        if self.status_banner:
+            banner_surf = self.font.render(self.status_banner, True, (175, 235, 255))
+            screen.blit(banner_surf, (20, 48))
+
+        if self.inventory_open:
+            self._draw_clue_inventory(screen)
+
+        if self.paused_settings_open:
+            self.settings_screen.draw(screen)
+
+    def _draw_clue_inventory(self, screen: pygame.Surface) -> None:
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill((10, 12, 18, 185))
+        screen.blit(overlay, (0, 0))
+        panel = pygame.Rect(140, 110, WIDTH - 280, HEIGHT - 220)
+        pygame.draw.rect(screen, (26, 30, 42), panel)
+        pygame.draw.rect(screen, (220, 200, 130), panel, 2)
+        header = self.font.render(
+            f"수사 단서 목록 ({len(self.clue_order)}개)  |  선택: ↑/↓  |  닫기: I 또는 ESC",
+            True,
+            (255, 225, 135),
+        )
+        screen.blit(header, (panel.x + 24, panel.y + 20))
+        list_box = pygame.Rect(panel.x + 24, panel.y + 64, 340, panel.height - 92)
+        detail_box = pygame.Rect(panel.x + 384, panel.y + 64, panel.width - 408, panel.height - 92)
+        pygame.draw.rect(screen, (18, 21, 30), list_box)
+        pygame.draw.rect(screen, (95, 105, 130), list_box, 1)
+        pygame.draw.rect(screen, (18, 21, 30), detail_box)
+        pygame.draw.rect(screen, (95, 105, 130), detail_box, 1)
+        if not self.clue_order:
+            empty = self.font.render("아직 수집한 단서가 없습니다.", True, (180, 185, 200))
+            screen.blit(empty, (list_box.x + 18, list_box.y + 20))
+            return
+        self.selected_clue_idx = max(0, min(self.selected_clue_idx, len(self.clue_order) - 1))
+        for idx, clue_id in enumerate(self.clue_order):
+            clue = self.clue_catalog[clue_id]
+            row_rect = pygame.Rect(list_box.x + 10, list_box.y + 12 + idx * 42, list_box.width - 20, 36)
+            is_selected = idx == self.selected_clue_idx
+            if is_selected:
+                pygame.draw.rect(screen, (52, 68, 105), row_rect)
+                pygame.draw.rect(screen, (255, 225, 135), row_rect, 1)
+            label = self.font.render(
+                f"{idx + 1}. {clue.title}", True,
+                (255, 245, 210) if is_selected else (225, 230, 240),
+            )
+            screen.blit(label, (row_rect.x + 10, row_rect.y + 8))
+        selected_clue = self.clue_catalog[self.clue_order[self.selected_clue_idx]]
+        screen.blit(self.font.render(f"단서명: {selected_clue.title}", True, (255, 230, 140)), (detail_box.x + 20, detail_box.y + 20))
+        screen.blit(self.font.render(f"ID: {selected_clue.clue_id}", True, (155, 165, 190)), (detail_box.x + 20, detail_box.y + 56))
+        screen.blit(self.font.render(f"발견 위치: {selected_clue.found_at or '미기록'}", True, (175, 225, 205)), (detail_box.x + 20, detail_box.y + 92))
+        screen.blit(self.font.render(f"내용: {selected_clue.summary}", True, (240, 242, 248)), (detail_box.x + 20, detail_box.y + 136))
+
+
+# ==============================================================================
 # [조원 모듈 조립 지점] - 각 파트가 완성되면 아래 로더/팩토리만 갈아 끼움
 # ==============================================================================
 @dataclass
@@ -1047,7 +1752,23 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
             settings=settings,
         )
 
-    exploration = create_exploration()
+    def create_castle_exploration() -> CastleExplorationScene:
+        """프롤로그 종료 후 연동할 새 성채 맵 탐색 씬 (시작 방: lobby_a)"""
+        animator.set_state("idle", "right")
+        castle_rooms = create_castle_map_rooms()
+        return CastleExplorationScene(
+            rooms=castle_rooms,
+            animator=animator,
+            font=font,
+            title_font=title_font,
+            theme=assembly.theme,
+            sound=assembly.sound,
+            settings=settings,
+            start_room_id="lobby_a",
+            start_x=200.0,
+        )
+
+    exploration = create_castle_exploration()
     puzzle_scene = assembly.puzzle_scene
     scene_mode = "title"  # "title" | "prologue" | "exploration" | "puzzle"
 
@@ -1074,7 +1795,7 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
 
             elif scene_mode == "prologue":
                 if prologue.handle_event(event):
-                    exploration = create_exploration()
+                    exploration = create_castle_exploration()
                     scene_mode = "exploration"
 
             elif scene_mode == "exploration":
@@ -1094,7 +1815,7 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
             title_menu.draw(screen)
         elif scene_mode == "prologue":
             if prologue.update(dt):
-                exploration = create_exploration()
+                exploration = create_castle_exploration()
                 scene_mode = "exploration"
                 exploration.draw(screen)
             else:

@@ -43,7 +43,7 @@ FADE_T = 1.0                 # 페이드 인/아웃 시간(초)
 TYPE_SPEED = 46.0            # 대사 글자 표시 속도 (글자/초)
 
 BASE_DIR = Path(__file__).resolve().parent
-PROLOGUE_ASSET_DIR = BASE_DIR / "assets" / "Prologue"
+PROLOGUE_ASSET_DIR = BASE_DIR / "assets" / "map" / "prologue"
 
 
 # ==============================================================================

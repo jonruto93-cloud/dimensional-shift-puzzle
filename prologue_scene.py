@@ -23,8 +23,8 @@ SCALE = 2.0
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_ASSET_DIR = BASE_DIR / "assets"
-DEFAULT_GANGSTER_DIR = DEFAULT_ASSET_DIR / "Gangsters_1"
-DEFAULT_PROLOGUE_DIR = DEFAULT_ASSET_DIR / "prologue"
+DEFAULT_GANGSTER_DIR = DEFAULT_ASSET_DIR / "characters" / "Gangsters_1"
+DEFAULT_PROLOGUE_DIR = DEFAULT_ASSET_DIR / "map" / "prologue"
 
 SPEAKER_PHILIP = "필립"
 SPEAKER_SERVANT = "하인"

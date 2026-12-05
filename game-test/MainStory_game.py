@@ -32,7 +32,7 @@ FRAME_H = 128
 SCALE = 2.0
 
 BASE_DIR = Path(__file__).resolve().parent
-ASSET_DIR = BASE_DIR / "assets" / "Gangsters_1"
+ASSET_DIR = BASE_DIR / "assets" / "characters" / "Gangsters_1"
 
 
 @dataclass
