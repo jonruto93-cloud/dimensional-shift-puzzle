@@ -11,9 +11,10 @@ WIDTH, HEIGHT = 1280, 720
 BASE_DIR = Path(__file__).resolve().parent
 
 
-# 단서 ID별 고정 아이템 파일명 매핑 (비워두면 획득 순서대로 item_1, item_2, item_3... 자동 사용)
+# 단서 ID별 아이템 파일명 매핑 (예: "clue_poison_cup": "item_1")
+# 여기에 등록된 단서는 맵 바닥과 수사 수첩 모두에서 같은 아이템 이미지로 표시됩니다.
 CLUE_ITEM_MAP: dict[str, str] = {
-    # 예시: "clue_poison_cup": "item_1",
+    "clue_poison_cup": "item_1",
 }
 
 
@@ -27,8 +28,26 @@ def load_ui_image(candidates: Sequence[Path], size: tuple[int, int] | None = Non
     return None
 
 
+def _strip_white_background(surf: pygame.Surface, threshold: int = 240) -> pygame.Surface:
+    """흰색 단색 배경을 자동으로 투명 처리 (이미 투명 PNG면 그대로 유지)"""
+    surf = surf.convert_alpha()
+    w, h = surf.get_size()
+    # 네 모서리가 흰색일 때만 배경 제거 적용
+    corners = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]
+    if all(surf.get_at(c)[3] > 200 and min(surf.get_at(c)[:3]) >= threshold for c in corners):
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = surf.get_at((x, y))
+                if a > 0 and r >= threshold and g >= threshold and b >= threshold:
+                    surf.set_at((x, y), (r, g, b, 0))
+        bbox = surf.get_bounding_rect()
+        if bbox.width > 0 and bbox.height > 0:
+            return surf.subsurface(bbox).copy()
+    return surf
+
+
 def load_item_icon(clue_id: str, order_index: int, box_size: int = 84) -> pygame.Surface | None:
-    """assets/item/ 폴더에서 CLUE_ITEM_MAP 또는 item_{번호} 이미지 로드 (비율 유지)"""
+    """assets/item/ 폴더에서 CLUE_ITEM_MAP 또는 item_{번호} 이미지 로드 (비율 유지 + 흰배경 자동투명)"""
     item_dir = BASE_DIR / "assets" / "item"
     if not item_dir.exists():
         return None
@@ -38,6 +57,7 @@ def load_item_icon(clue_id: str, order_index: int, box_size: int = 84) -> pygame
         path = item_dir / f"{stem}{ext}"
         if path.exists():
             raw = pygame.image.load(str(path)).convert_alpha()
+            raw = _strip_white_background(raw)
             rw, rh = raw.get_size()
             if rw <= 0 or rh <= 0:
                 return None
@@ -482,7 +502,6 @@ class ClueInventoryOverlay:
             sel_cid = clue_order[self.selected_idx]
             sel_clue = clue_catalog[sel_cid]
 
-            # 우측 상단 아이템 아이콘 박스 (검은 사각형 표시 위치)
             icon_box = pygame.Rect(detail_box.right - 114, detail_box.y + 14, 92, 92)
             pygame.draw.rect(screen, (230, 215, 186), icon_box, border_radius=8)
             pygame.draw.rect(screen, (132, 98, 62), icon_box, 2, border_radius=8)
@@ -491,7 +510,6 @@ class ClueInventoryOverlay:
             if item_icon is not None:
                 screen.blit(item_icon, item_icon.get_rect(center=icon_box.center))
 
-            # 제목 & 발견 위치 (아이콘 박스와 겹치지 않게)
             t_surf = self.title_font.render(sel_clue.title, True, ink_title)
             loc_surf = self.small_font.render(f"발견 위치: {sel_clue.found_at or '미기록'}", True, (118, 82, 48))
             screen.blit(t_surf, (detail_box.x + 24, detail_box.y + 22))
@@ -510,10 +528,10 @@ class ClueInventoryOverlay:
 
 
 # ==============================================================================
-# 4. MainStory_game.py 1줄 연동용 패치 함수
+# 4. MainStory_game.py 1줄 연동용 패치 함수 (맵 위 단서 아이콘 교체 포함)
 # ==============================================================================
 def apply_ui(ns: dict[str, Any]) -> None:
-    """MainStory_game.py의 globals()를 받아 타이틀·ESC 일시정지·Tab 단서창을 자동 연결"""
+    """MainStory_game.py의 globals()를 받아 타이틀·ESC·Tab 단서창·맵 단서 아이콘을 자동 연결"""
     ns["TitleMenuScene"] = TitleMenuScene
     ns["SettingsScreen"] = SettingsScreen
 
@@ -522,6 +540,18 @@ def apply_ui(ns: dict[str, Any]) -> None:
         return
 
     orig_handle_event = exploration_cls.handle_event
+    orig_draw = exploration_cls.draw
+    map_icon_cache: dict[tuple[str, int, int, int], pygame.Surface | None] = {}
+
+    def get_map_prop_icon(prop, idx_in_room: int) -> pygame.Surface | None:
+        clue_id = getattr(prop, "clue_id", None) or ""
+        if not clue_id and clue_id not in CLUE_ITEM_MAP:
+            return None
+        key = (clue_id, idx_in_room, prop.rect.width, prop.rect.height)
+        if key not in map_icon_cache:
+            size = max(prop.rect.width, prop.rect.height)
+            map_icon_cache[key] = load_item_icon(clue_id, idx_in_room, box_size=size)
+        return map_icon_cache[key]
 
     def patched_handle_event(self, event: pygame.event.Event, on_toggle_fullscreen: Callable[[], None]):
         if self.paused_settings_open:
@@ -560,5 +590,43 @@ def apply_ui(ns: dict[str, Any]) -> None:
         overlay.selected_idx = self.selected_clue_idx
         overlay.draw(screen, self.clue_order, self.clue_catalog)
 
+    def patched_draw(self, screen: pygame.Surface) -> None:
+        orig_draw(self, screen)
+
+        # 인벤토리·일시정지 창이 닫혀 있을 때, 맵 위 초록 네모 단서를 아이템 이미지로 교체
+        if self.inventory_open or self.paused_settings_open:
+            return
+
+        room = self.current_room
+        cam_x = int(self.camera_x)
+        replaced_any = False
+
+        for idx, prop in enumerate(room.props):
+            icon = get_map_prop_icon(prop, idx)
+            if icon is None:
+                continue
+
+            screen_prop = prop.rect.move(-cam_x, 0)
+            if screen_prop.right < -50 or screen_prop.left > WIDTH + 50:
+                continue
+
+            # 기존 초록 사각형을 배경으로 덮어 지우고 아이템 아이콘 그리기
+            bg_erase = screen_prop.inflate(8, 8)
+            if room.bg_image is not None:
+                src_rect = bg_erase.move(cam_x, 0).clip(room.bg_image.get_rect())
+                if src_rect.width > 0 and src_rect.height > 0:
+                    screen.blit(room.bg_image, (src_rect.x - cam_x, src_rect.y), area=src_rect)
+            else:
+                pygame.draw.rect(screen, room.bg_color, bg_erase)
+
+            screen.blit(icon, icon.get_rect(center=screen_prop.center))
+            replaced_any = True
+
+        # 캐릭터가 바닥 아이템 위를 지나갈 때 가려지지 않도록 캐릭터만 다시 위에 그리기
+        if replaced_any:
+            sprite = self.animator.get_current_frame()
+            screen.blit(sprite, (int(self.x) - cam_x, int(self.y)))
+
     exploration_cls.handle_event = patched_handle_event
     exploration_cls._draw_clue_inventory = patched_draw_clue_inventory
+    exploration_cls.draw = patched_draw
