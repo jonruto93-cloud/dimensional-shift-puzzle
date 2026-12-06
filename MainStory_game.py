@@ -902,6 +902,7 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
 
     pygame.quit()
 
+from ui_screens import apply_ui; apply_ui(globals())
 
 if __name__ == "__main__":
     main()
