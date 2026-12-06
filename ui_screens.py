@@ -11,6 +11,12 @@ WIDTH, HEIGHT = 1280, 720
 BASE_DIR = Path(__file__).resolve().parent
 
 
+# 단서 ID별 고정 아이템 파일명 매핑 (비워두면 획득 순서대로 item_1, item_2, item_3... 자동 사용)
+CLUE_ITEM_MAP: dict[str, str] = {
+    # 예시: "clue_poison_cup": "item_1",
+}
+
+
 def load_ui_image(candidates: Sequence[Path], size: tuple[int, int] | None = None) -> pygame.Surface | None:
     for path in candidates:
         if path.exists():
@@ -18,6 +24,26 @@ def load_ui_image(candidates: Sequence[Path], size: tuple[int, int] | None = Non
             if size is not None:
                 img = pygame.transform.scale(img, size)
             return img
+    return None
+
+
+def load_item_icon(clue_id: str, order_index: int, box_size: int = 84) -> pygame.Surface | None:
+    """assets/item/ 폴더에서 CLUE_ITEM_MAP 또는 item_{번호} 이미지 로드 (비율 유지)"""
+    item_dir = BASE_DIR / "assets" / "item"
+    if not item_dir.exists():
+        return None
+
+    stem = CLUE_ITEM_MAP.get(clue_id, f"item_{order_index + 1}")
+    for ext in (".png", ".jpg", ".jpeg", ".webp"):
+        path = item_dir / f"{stem}{ext}"
+        if path.exists():
+            raw = pygame.image.load(str(path)).convert_alpha()
+            rw, rh = raw.get_size()
+            if rw <= 0 or rh <= 0:
+                return None
+            ratio = min(box_size / rw, box_size / rh)
+            new_size = (max(1, int(rw * ratio)), max(1, int(rh * ratio)))
+            return pygame.transform.scale(raw, new_size)
     return None
 
 
@@ -63,6 +89,9 @@ def load_parchment_bg(size: tuple[int, int]) -> pygame.Surface | None:
             BASE_DIR / "assets" / "UI" / "esc_menu.png",
             BASE_DIR / "assets" / "UI" / "ui_esc_menu.png",
             BASE_DIR / "assets" / "UI" / "scroll_parchment.png",
+            BASE_DIR / "assets" / "ui" / "esc_menu.png",
+            BASE_DIR / "assets" / "ui" / "ui_esc_menu.png",
+            BASE_DIR / "assets" / "ui" / "scroll_parchment.png",
         ],
         size,
     )
@@ -98,6 +127,7 @@ class TitleMenuScene:
             [
                 BASE_DIR / "assets" / "UI" / "title_bg.png",
                 BASE_DIR / "assets" / "UI" / "title_bg.jpg",
+                BASE_DIR / "assets" / "ui" / "title_bg.png",
                 BASE_DIR / "assets" / "Prologue" / "title_bg.png",
             ],
             (WIDTH, HEIGHT),
@@ -338,7 +368,7 @@ class SettingsScreen:
 
 
 # ==============================================================================
-# 3. Tab 단서창 (양피지 수사 수첩)
+# 3. Tab / I 단서창 (우측 상단 아이템 아이콘 박스 포함)
 # ==============================================================================
 class ClueInventoryOverlay:
     def __init__(self, font: pygame.font.Font, title_font: pygame.font.Font) -> None:
@@ -355,6 +385,13 @@ class ClueInventoryOverlay:
         self.max_visible: int = 7
         self.item_rects: list[tuple[int, pygame.Rect]] = []
         self.close_rect = pygame.Rect(self.panel_rect.right - 165, self.panel_rect.top + 56, 85, 36)
+        self._icon_cache: dict[tuple[str, int], pygame.Surface | None] = {}
+
+    def _get_cached_icon(self, clue_id: str, order_index: int) -> pygame.Surface | None:
+        key = (clue_id, order_index)
+        if key not in self._icon_cache:
+            self._icon_cache[key] = load_item_icon(clue_id, order_index, box_size=80)
+        return self._icon_cache[key]
 
     def handle_event(self, event: pygame.event.Event, clue_order: Sequence[str]) -> bool:
         if event.type == pygame.KEYDOWN:
@@ -442,13 +479,25 @@ class ClueInventoryOverlay:
                 lbl = self.font.render(f"{real_idx + 1}. {clue.title}", True, fg)
                 screen.blit(lbl, (row.x + 12, row.centery - lbl.get_height() // 2))
 
-            sel_clue = clue_catalog[clue_order[self.selected_idx]]
+            sel_cid = clue_order[self.selected_idx]
+            sel_clue = clue_catalog[sel_cid]
+
+            # 우측 상단 아이템 아이콘 박스 (검은 사각형 표시 위치)
+            icon_box = pygame.Rect(detail_box.right - 114, detail_box.y + 14, 92, 92)
+            pygame.draw.rect(screen, (230, 215, 186), icon_box, border_radius=8)
+            pygame.draw.rect(screen, (132, 98, 62), icon_box, 2, border_radius=8)
+
+            item_icon = self._get_cached_icon(sel_cid, self.selected_idx)
+            if item_icon is not None:
+                screen.blit(item_icon, item_icon.get_rect(center=icon_box.center))
+
+            # 제목 & 발견 위치 (아이콘 박스와 겹치지 않게)
             t_surf = self.title_font.render(sel_clue.title, True, ink_title)
             loc_surf = self.small_font.render(f"발견 위치: {sel_clue.found_at or '미기록'}", True, (118, 82, 48))
             screen.blit(t_surf, (detail_box.x + 24, detail_box.y + 22))
-            screen.blit(loc_surf, (detail_box.x + 24, detail_box.y + 66))
+            screen.blit(loc_surf, (detail_box.x + 24, detail_box.y + 68))
 
-            sep_y = detail_box.y + 98
+            sep_y = icon_box.bottom + 14
             pygame.draw.line(screen, (175, 146, 106), (detail_box.x + 20, sep_y), (detail_box.right - 20, sep_y), 2)
 
             wrapped = wrap_korean_text(sel_clue.summary, self.font, detail_box.width - 48)
