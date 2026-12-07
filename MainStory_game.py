@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Protocol
 import pygame
@@ -8,10 +8,12 @@ import pygame
 from castle_map_data import (
     CASTLE_CLUE_CATALOG,
     CHARACTER_DIR,
+    CUSTOM_DETECTIVE_DIR,
     DEFAULT_FLOOR_Y,
     FPS,
     FRAME_H,
     FRAME_W,
+    GANGSTER_CHAR_DIR,
     HEIGHT,
     MOVE_SPEED,
     RUN_SPEED,
@@ -21,11 +23,24 @@ from castle_map_data import (
     CastleRoomData,
     CharacterAnimator,
     ClueData,
+    DialogueLine,
+    DoorData,
+    PropData,
     PuzzleResult,
     PuzzleTrigger,
+    RoomData,
+    WindowSnow,
+    apply_office_a_opened,
     create_castle_rooms,
+    create_window_snow,
     load_character_animator,
+    load_clue_image,
+    load_gangsters_animator,
+    load_scroll_ui_assets,
+    spawn_at,
 )
+from bgm import DEFAULT_VOLUME, MusicPlayer
+from snow_prologue import SnowPrologueScene
 from deduction_link_puzzle import DeductionLinkPuzzleScene
 from prologue_scene import PrologueConfig, PrologueScene
 
@@ -36,6 +51,19 @@ BASE_DIR = Path(__file__).resolve().parent
 @dataclass
 class GameSettings:
     fullscreen: bool = START_FULLSCREEN
+    music_volume: float = DEFAULT_VOLUME
+
+
+# 프롤로그 재생 순서. 두 값의 자리를 바꾸면 순서가 바뀐다.
+#   "snow_prologue" : 설산 → 설원 → 성벽 도착   (snow_prologue.py)
+#   "prologue"      : 집무실 → 성채 도착        (prologue_scene.py, 팀 코드)
+PROLOGUE_CHAIN: tuple[str, ...] = ("prologue", "snow_prologue")
+
+
+def _next_prologue_scene(current: str) -> str:
+    """프롤로그 체인에서 다음 장면. 체인이 끝났으면 본편 탐색으로."""
+    idx = PROLOGUE_CHAIN.index(current)
+    return PROLOGUE_CHAIN[idx + 1] if idx + 1 < len(PROLOGUE_CHAIN) else "exploration"
 
 
 def apply_display_mode(fullscreen: bool) -> pygame.Surface:
@@ -57,19 +85,14 @@ class PuzzleSceneProtocol(Protocol):
 # ==============================================================================
 # [UI 및 사운드 영역]
 # ==============================================================================
+@dataclass
 class UITheme:
-    """게임 UI의 공통 디자인 설정"""
-
-    prop_bubble_bg = (27, 29, 37)
-    prop_bubble_border = (190, 180, 155)
-
-    player_bubble_bg = (35, 31, 48)
-    player_bubble_border = (225, 190, 110)
-
-    text_color = (245, 240, 225)
-    name_color = (235, 205, 145)
-
-    hud_text_color = (235, 240, 250)
+    prop_bubble_bg: tuple[int, int, int] = (20, 22, 28)
+    prop_bubble_border: tuple[int, int, int] = (220, 230, 245)
+    player_bubble_bg: tuple[int, int, int] = (28, 24, 38)
+    player_bubble_border: tuple[int, int, int] = (255, 220, 120)
+    text_color: tuple[int, int, int] = (245, 245, 250)
+    hud_text_color: tuple[int, int, int] = (235, 240, 250)
 
 
 class SoundHooks:
@@ -196,7 +219,7 @@ def draw_speech_box(
 
     if speaker:
         name_surface = font.render(
-            speaker, True, UITheme.name_color
+            speaker, True, text_color
         )
         screen.blit(name_surface, (box_x + padding_x, text_y))
         text_y += name_height
@@ -407,7 +430,7 @@ class CastleExplorationScene:
         self.camera_x = 0.0
         self._update_camera(snap=True)
 
-        self.active_prop = None
+        self.active_prop: PropData | None = None
         self.dialogue_index: int | None = None
         self.collected_clues: set[str] = set()
         self.status_banner: str = ""
@@ -421,9 +444,21 @@ class CastleExplorationScene:
         self.paused_settings_open: bool = False
         self.settings_screen = SettingsScreen(font, title_font, settings)
 
+        # 창문 눈 파티클 레이어 (방마다 하나씩 만들어 두고 재사용)
+        self._snow_layers: dict[str, WindowSnow | None] = {}
+        # 단서함 상세 그림은 처음 펼쳐볼 때 한 번만 불러와서 재사용한다.
+        self._clue_images: dict[str, pygame.Surface | None] = {}
+
     @property
     def current_room(self) -> CastleRoomData:
         return self.rooms[self.current_room_id]
+
+    def _window_snow(self) -> WindowSnow | None:
+        """현재 방의 창문 눈 레이어를 가져온다(없으면 만들어 캐시)."""
+        rid = self.current_room_id
+        if rid not in self._snow_layers:
+            self._snow_layers[rid] = create_window_snow(self.current_room)
+        return self._snow_layers[rid]
 
     def _update_camera(self, snap: bool = False) -> None:
         max_cam = max(0.0, float(self.current_room.world_w - WIDTH))
@@ -440,13 +475,13 @@ class CastleExplorationScene:
             return pygame.Rect(int(self.x) + bbox.x, int(self.y) + bbox.y, bbox.width, bbox.height)
         return pygame.Rect(int(self.x), int(self.y), self.draw_w, self.draw_h)
 
-    def _find_nearby_door(self, player_rect: pygame.Rect):
+    def _find_nearby_door(self, player_rect: pygame.Rect) -> DoorData | None:
         for door in self.current_room.doors:
             if player_rect.colliderect(door.rect):
                 return door
         return None
 
-    def _find_nearby_prop(self, player_rect: pygame.Rect):
+    def _find_nearby_prop(self, player_rect: pygame.Rect) -> PropData | None:
         for prop in self.current_room.props:
             if player_rect.colliderect(prop.rect):
                 return prop
@@ -502,6 +537,14 @@ class CastleExplorationScene:
             for did in getattr(result, "unlocked_doors", []):
                 self._unlock_door(did)
 
+            # 비밀 서재 봉인이 풀리면 집무실 배경을 '책장 뒤 통로가 열린' 그림으로 교체
+            secret = next(
+                (d for r in self.rooms.values() for d in r.doors if d.door_id == "door_office_a_to_office_b"),
+                None,
+            )
+            if secret is not None and not secret.locked:
+                apply_office_a_opened(self.rooms)
+
             parts: list[str] = []
             if result.unlocked_clues:
                 titles = [self.clue_catalog[c].title if c in self.clue_catalog else c for c in result.unlocked_clues]
@@ -539,7 +582,13 @@ class CastleExplorationScene:
 
         target_room = self.rooms.get(target)
         if target_room is not None:
-            if direction == "left":
+            # 문으로 들어왔던 방으로 되돌아 나갈 때는 화면 끝이 아니라 그 문 앞에 세운다.
+            back_door = next(
+                (d for d in target_room.doors if d.target_room_id == room.room_id), None
+            )
+            if back_door is not None:
+                self.x = spawn_at(back_door.rect.centerx)
+            elif direction == "left":
                 self.x = float(target_room.world_w - self.draw_w - 40)
             else:
                 self.x = 40.0
@@ -646,6 +695,10 @@ class CastleExplorationScene:
         if self.paused_settings_open:
             return
 
+        snow = self._window_snow()
+        if snow is not None:
+            snow.update(dt)
+
         if self.inventory_open:
             self.animator.set_state("idle")
             self.animator.update(dt)
@@ -701,8 +754,14 @@ class CastleExplorationScene:
         if room.bg_image is not None:
             screen.blit(room.bg_image, (-cam_x, 0))
         else:
+            # 배경 그림이 없을 때만 임시 바닥선을 그린다.
             screen.fill(room.bg_color)
-        pygame.draw.line(screen, (150, 155, 175), (0, room.floor_y), (WIDTH, room.floor_y), 3)
+            pygame.draw.line(screen, (150, 155, 175), (0, room.floor_y), (WIDTH, room.floor_y), 3)
+
+        # 창문 눈 파티클 - 배경 바로 위, 인물보다 뒤에 그린다.
+        snow = self._window_snow()
+        if snow is not None:
+            snow.draw(screen, cam_x, "far")
 
         for door in room.doors:
             screen_door = door.rect.move(-cam_x, 0)
@@ -710,22 +769,18 @@ class CastleExplorationScene:
                 continue
 
             is_near = near_door is not None and near_door.door_id == door.door_id
-            fill_color = (118, 96, 128) if door.locked else (245, 245, 250)
-            border_color = (
-                (255, 195, 110)
-                if (door.locked and is_near)
-                else ((255, 220, 90) if is_near else (120, 125, 140))
-            )
-            pygame.draw.rect(screen, fill_color, screen_door)
-            pygame.draw.rect(screen, border_color, screen_door, 3)
+
+            # 문 트리거는 배경 그림의 문 위에 맞춰 두었으므로 흰 상자를 덮어 그리지 않는다.
+            # (DoorData.visible=True로 바꾸면 디버그용으로 범위가 보인다.)
+            if door.visible:
+                fill_color = (118, 96, 128) if door.locked else (245, 245, 250)
+                border_color = (255, 195, 110) if (door.locked and is_near) else ((255, 220, 90) if is_near else (120, 125, 140))
+                pygame.draw.rect(screen, fill_color, screen_door)
+                pygame.draw.rect(screen, border_color, screen_door, 3)
 
             if is_near and self.dialogue_index is None and not self.inventory_open and not self.paused_settings_open:
                 door_prompt = (door.locked_label or "잠긴 문") if door.locked else door.label
-                prompt_surf = self.font.render(
-                    door_prompt,
-                    True,
-                    (255, 220, 140) if door.locked else (255, 240, 140),
-                )
+                prompt_surf = self.font.render(door_prompt, True, (255, 220, 140) if door.locked else (255, 240, 140))
                 px = screen_door.centerx - prompt_surf.get_width() // 2
                 py = screen_door.top - 30
                 screen.blit(prompt_surf, (px, py))
@@ -736,13 +791,26 @@ class CastleExplorationScene:
                 continue
 
             is_near = near_prop is not None and near_prop.prop_id == prop.prop_id
-            pygame.draw.rect(screen, (55, 205, 115), screen_prop)
-            pygame.draw.rect(screen, (190, 255, 210) if is_near else (25, 110, 60), screen_prop, 3)
+
+            if not prop.visible:
+                # 배경에 이미 그려져 있는 물건 — 안내 문구만 띄운다.
+                prompt_anchor = screen_prop
+            elif prop.icon is not None:
+                # 아이콘 그림이 있으면 초록 상자 대신 바닥(rect 아래쪽 중앙)에 올려 둔다.
+                icon_rect = prop.icon.get_rect(midbottom=screen_prop.midbottom)
+                if is_near and prop.icon_outline is not None:
+                    screen.blit(prop.icon_outline, prop.icon_outline.get_rect(center=icon_rect.center))
+                screen.blit(prop.icon, icon_rect)
+                prompt_anchor = icon_rect
+            else:
+                pygame.draw.rect(screen, (55, 205, 115), screen_prop)
+                pygame.draw.rect(screen, (190, 255, 210) if is_near else (25, 110, 60), screen_prop, 3)
+                prompt_anchor = screen_prop
 
             if is_near and self.dialogue_index is None and not self.inventory_open and not self.paused_settings_open:
                 prop_prompt = self.font.render(prop.prompt, True, (195, 255, 215))
-                px = screen_prop.centerx - prop_prompt.get_width() // 2
-                py = screen_prop.top - 30
+                px = prompt_anchor.centerx - prop_prompt.get_width() // 2
+                py = prompt_anchor.top - 30
                 screen.blit(prop_prompt, (px, py))
 
         if room.exit_left and cam_x <= 60:
@@ -756,6 +824,10 @@ class CastleExplorationScene:
         screen_player_x = int(self.x) - cam_x
         screen_player_y = int(self.y)
         screen.blit(current_sprite, (screen_player_x, screen_player_y))
+
+        # 가까운 눈발은 주인공 앞을 지나가야 눈보라 속에 서 있는 느낌이 난다.
+        if snow is not None:
+            snow.draw(screen, cam_x, "near")
 
         if self.dialogue_index is not None and self.active_prop is not None:
             line = self.active_prop.lines[self.dialogue_index]
@@ -849,22 +921,46 @@ class CastleExplorationScene:
             )
             screen.blit(label, (row_rect.x + 10, row_rect.y + 8))
         selected_clue = self.clue_catalog[self.clue_order[self.selected_clue_idx]]
-        screen.blit(
-            self.font.render(f"단서명: {selected_clue.title}", True, (255, 230, 140)),
-            (detail_box.x + 20, detail_box.y + 20),
-        )
-        screen.blit(
-            self.font.render(f"ID: {selected_clue.clue_id}", True, (155, 165, 190)),
-            (detail_box.x + 20, detail_box.y + 56),
-        )
-        screen.blit(
-            self.font.render(f"발견 위치: {selected_clue.found_at or '미기록'}", True, (175, 225, 205)),
-            (detail_box.x + 20, detail_box.y + 92),
-        )
-        screen.blit(
-            self.font.render(f"내용: {selected_clue.summary}", True, (240, 242, 248)),
-            (detail_box.x + 20, detail_box.y + 136),
-        )
+
+        screen.blit(self.font.render(f"단서명: {selected_clue.title}", True, (255, 230, 140)), (detail_box.x + 20, detail_box.y + 20))
+        screen.blit(self.font.render(f"ID: {selected_clue.clue_id}", True, (155, 165, 190)), (detail_box.x + 20, detail_box.y + 56))
+        screen.blit(self.font.render(f"발견 위치: {selected_clue.found_at or '미기록'}", True, (175, 225, 205)), (detail_box.x + 20, detail_box.y + 92))
+
+        # 설명 글은 칸 밖으로 넘치지 않도록 줄바꿈해서 그린다.
+        text_y = detail_box.y + 136
+        for line in self._wrap_text(f"내용: {selected_clue.summary}", detail_box.width - 40):
+            screen.blit(self.font.render(line, True, (240, 242, 248)), (detail_box.x + 20, text_y))
+            text_y += 28
+
+        # 글 아래에 단서 그림을 띄운다 (상세 그림이 있는 단서만).
+        clue_pic = self._clue_image(selected_clue)
+        if clue_pic is not None:
+            pic_rect = clue_pic.get_rect(midbottom=(detail_box.centerx, detail_box.bottom - 18))
+            frame = pic_rect.inflate(16, 16)
+            pygame.draw.rect(screen, (24, 28, 40), frame)
+            pygame.draw.rect(screen, (120, 132, 160), frame, 1)
+            screen.blit(clue_pic, pic_rect)
+
+    def _clue_image(self, clue: ClueData) -> pygame.Surface | None:
+        image_file = getattr(clue, "image_file", "")
+        if not image_file:
+            return None
+        if clue.clue_id not in self._clue_images:
+            self._clue_images[clue.clue_id] = load_clue_image(image_file)
+        return self._clue_images[clue.clue_id]
+
+    def _wrap_text(self, text: str, max_width: int) -> list[str]:
+        lines: list[str] = []
+        current = ""
+        for ch in text:
+            if self.font.size(current + ch)[0] > max_width and current:
+                lines.append(current)
+                current = ch if ch != " " else ""
+            else:
+                current += ch
+        if current:
+            lines.append(current)
+        return lines or [""]
 
 
 # ==============================================================================
@@ -906,6 +1002,8 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
         settings.fullscreen = not settings.fullscreen
         screen = apply_display_mode(settings.fullscreen)
 
+    music = MusicPlayer(volume=settings.music_volume)
+
     animator = load_character_animator(
         character_name="philip",
         char_dir=CHARACTER_DIR,
@@ -917,6 +1015,13 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
         font=font,
         title_font=title_font,
         animator=animator,
+    )
+
+    snow_prologue = SnowPrologueScene(
+        font=font,
+        title_font=title_font,
+        animator=animator,
+        scroll_ui=load_scroll_ui_assets(),
     )
     prologue = PrologueScene(
         font=font,
@@ -933,6 +1038,12 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
             asset_dir=BASE_DIR / "assets",
         ),
     )
+
+    def enter_prologue_scene(name: str) -> str:
+        """프롤로그 장면에 들어가기 전 준비. 장면 이름을 그대로 돌려준다."""
+        if name == "prologue":
+            prologue.start()
+        return name
 
     def create_castle_exploration() -> CastleExplorationScene:
         animator.set_state("idle", "right")
@@ -957,6 +1068,13 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
     while running:
         dt = clock.tick(FPS) / 1000.0
 
+        # 장면·방에 맞는 배경음악. 같은 곡이면 아무것도 하지 않으므로 매 프레임 불러도 된다.
+        music.set_volume(settings.music_volume)
+        if scene_mode == "exploration":
+            music.play_for_room(exploration.current_room_id)
+        else:
+            music.play(scene_mode)   # title / prologue / puzzle
+
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
@@ -969,15 +1087,22 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
             if scene_mode == "title":
                 action = title_menu.handle_event(event)
                 if action == "start":
-                    prologue.start()
-                    scene_mode = "prologue"
+                    scene_mode = enter_prologue_scene(PROLOGUE_CHAIN[0])
                 elif action == "quit":
                     running = False
 
+            elif scene_mode == "snow_prologue":
+                # 설원을 다 걸었거나 ESC로 건너뛰면 다음 프롤로그 장면으로.
+                if snow_prologue.handle_event(event):
+                    scene_mode = enter_prologue_scene(_next_prologue_scene("snow_prologue"))
+                    if scene_mode == "exploration":
+                        exploration = create_castle_exploration()
+
             elif scene_mode == "prologue":
                 if prologue.handle_event(event):
-                    exploration = create_castle_exploration()
-                    scene_mode = "exploration"
+                    scene_mode = enter_prologue_scene(_next_prologue_scene("prologue"))
+                    if scene_mode == "exploration":
+                        exploration = create_castle_exploration()
 
             elif scene_mode == "exploration":
                 trigger = exploration.handle_event(event, toggle_fullscreen)
@@ -994,11 +1119,25 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
         if scene_mode == "title":
             title_menu.update(dt)
             title_menu.draw(screen)
+        elif scene_mode == "snow_prologue":
+            snow_prologue.update(dt)
+            if snow_prologue.finished:
+                scene_mode = enter_prologue_scene(_next_prologue_scene("snow_prologue"))
+                if scene_mode == "exploration":
+                    exploration = create_castle_exploration()
+                    exploration.draw(screen)
+                else:
+                    prologue.draw(screen)
+            else:
+                snow_prologue.draw(screen)
         elif scene_mode == "prologue":
             if prologue.update(dt):
-                exploration = create_castle_exploration()
-                scene_mode = "exploration"
-                exploration.draw(screen)
+                scene_mode = enter_prologue_scene(_next_prologue_scene("prologue"))
+                if scene_mode == "exploration":
+                    exploration = create_castle_exploration()
+                    exploration.draw(screen)
+                else:
+                    snow_prologue.draw(screen)
             else:
                 prologue.draw(screen)
         elif scene_mode == "exploration":
@@ -1014,6 +1153,8 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
 
     pygame.quit()
 
+
+from ui_screens import apply_ui; apply_ui(globals())
 
 if __name__ == "__main__":
     main()
