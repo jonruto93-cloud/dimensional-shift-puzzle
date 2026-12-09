@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Protocol
 import pygame
@@ -8,12 +8,10 @@ import pygame
 from castle_map_data import (
     CASTLE_CLUE_CATALOG,
     CHARACTER_DIR,
-    CUSTOM_DETECTIVE_DIR,
     DEFAULT_FLOOR_Y,
     FPS,
     FRAME_H,
     FRAME_W,
-    GANGSTER_CHAR_DIR,
     HEIGHT,
     MOVE_SPEED,
     RUN_SPEED,
@@ -23,26 +21,24 @@ from castle_map_data import (
     CastleRoomData,
     CharacterAnimator,
     ClueData,
-    DialogueLine,
     DoorData,
     PropData,
     PuzzleResult,
     PuzzleTrigger,
-    RoomData,
     WindowSnow,
     apply_office_a_opened,
     create_castle_rooms,
     create_window_snow,
     load_character_animator,
     load_clue_image,
-    load_gangsters_animator,
     load_scroll_ui_assets,
     spawn_at,
 )
 from bgm import DEFAULT_VOLUME, MusicPlayer
 from snow_prologue import SnowPrologueScene
 from deduction_link_puzzle import DeductionLinkPuzzleScene
-from prologue_scene import PrologueConfig, PrologueScene
+from scenes.prologue_scene import PrologueConfig, PrologueScene
+from scenes.servant_gate_guide import ServantGuideConfig, ServantGuideScene
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -54,10 +50,11 @@ class GameSettings:
     music_volume: float = DEFAULT_VOLUME
 
 
-# 프롤로그 재생 순서. 두 값의 자리를 바꾸면 순서가 바뀐다.
-#   "snow_prologue" : 설산 → 설원 → 성벽 도착   (snow_prologue.py)
-#   "prologue"      : 집무실 → 성채 도착        (prologue_scene.py, 팀 코드)
-PROLOGUE_CHAIN: tuple[str, ...] = ("prologue", "snow_prologue")
+# 프롤로그 재생 순서. 맨 앞부터 차례대로 진행된다.
+#   "prologue"      : 게임 시작 직후 프롤로그(의뢰 장면)       (scenes/prologue_scene.py)
+#   "servant_guide" : 의뢰 후 하인이 앞서 걸으며 성 정문 안내  (scenes/servant_gate_guide.py)
+#   "snow_prologue" : 설산 → 설원 → 성벽 도착                (snow_prologue.py)
+PROLOGUE_CHAIN: tuple[str, ...] = ("prologue", "servant_guide", "snow_prologue")
 
 
 def _next_prologue_scene(current: str) -> str:
@@ -754,11 +751,9 @@ class CastleExplorationScene:
         if room.bg_image is not None:
             screen.blit(room.bg_image, (-cam_x, 0))
         else:
-            # 배경 그림이 없을 때만 임시 바닥선을 그린다.
             screen.fill(room.bg_color)
             pygame.draw.line(screen, (150, 155, 175), (0, room.floor_y), (WIDTH, room.floor_y), 3)
 
-        # 창문 눈 파티클 - 배경 바로 위, 인물보다 뒤에 그린다.
         snow = self._window_snow()
         if snow is not None:
             snow.draw(screen, cam_x, "far")
@@ -770,8 +765,6 @@ class CastleExplorationScene:
 
             is_near = near_door is not None and near_door.door_id == door.door_id
 
-            # 문 트리거는 배경 그림의 문 위에 맞춰 두었으므로 흰 상자를 덮어 그리지 않는다.
-            # (DoorData.visible=True로 바꾸면 디버그용으로 범위가 보인다.)
             if door.visible:
                 fill_color = (118, 96, 128) if door.locked else (245, 245, 250)
                 border_color = (255, 195, 110) if (door.locked and is_near) else ((255, 220, 90) if is_near else (120, 125, 140))
@@ -793,10 +786,8 @@ class CastleExplorationScene:
             is_near = near_prop is not None and near_prop.prop_id == prop.prop_id
 
             if not prop.visible:
-                # 배경에 이미 그려져 있는 물건 — 안내 문구만 띄운다.
                 prompt_anchor = screen_prop
             elif prop.icon is not None:
-                # 아이콘 그림이 있으면 초록 상자 대신 바닥(rect 아래쪽 중앙)에 올려 둔다.
                 icon_rect = prop.icon.get_rect(midbottom=screen_prop.midbottom)
                 if is_near and prop.icon_outline is not None:
                     screen.blit(prop.icon_outline, prop.icon_outline.get_rect(center=icon_rect.center))
@@ -825,7 +816,6 @@ class CastleExplorationScene:
         screen_player_y = int(self.y)
         screen.blit(current_sprite, (screen_player_x, screen_player_y))
 
-        # 가까운 눈발은 주인공 앞을 지나가야 눈보라 속에 서 있는 느낌이 난다.
         if snow is not None:
             snow.draw(screen, cam_x, "near")
 
@@ -926,13 +916,11 @@ class CastleExplorationScene:
         screen.blit(self.font.render(f"ID: {selected_clue.clue_id}", True, (155, 165, 190)), (detail_box.x + 20, detail_box.y + 56))
         screen.blit(self.font.render(f"발견 위치: {selected_clue.found_at or '미기록'}", True, (175, 225, 205)), (detail_box.x + 20, detail_box.y + 92))
 
-        # 설명 글은 칸 밖으로 넘치지 않도록 줄바꿈해서 그린다.
         text_y = detail_box.y + 136
         for line in self._wrap_text(f"내용: {selected_clue.summary}", detail_box.width - 40):
             screen.blit(self.font.render(line, True, (240, 242, 248)), (detail_box.x + 20, text_y))
             text_y += 28
 
-        # 글 아래에 단서 그림을 띄운다 (상세 그림이 있는 단서만).
         clue_pic = self._clue_image(selected_clue)
         if clue_pic is not None:
             pic_rect = clue_pic.get_rect(midbottom=(detail_box.centerx, detail_box.bottom - 18))
@@ -986,7 +974,7 @@ def assemble_game(font: pygame.font.Font) -> GameAssembly:
 
 
 # ==============================================================================
-# [메인 진입점] - 타이틀 -> 프롤로그 -> 성채 탐색/퍼즐 씬 전환
+# [메인 진입점] - 타이틀 -> 프롤로그 -> 하인 안내 -> 본편 탐색/퍼즐 씬 전환
 # ==============================================================================
 def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble_game) -> None:
     pygame.init()
@@ -1038,11 +1026,23 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
             asset_dir=BASE_DIR / "assets",
         ),
     )
+    servant_guide = ServantGuideScene(
+        player_animator=animator,
+        font=font,
+        config=ServantGuideConfig(
+            width=WIDTH,
+            height=HEIGHT,
+            floor_y=DEFAULT_FLOOR_Y,
+            asset_dir=BASE_DIR / "assets",
+        ),
+    )
 
     def enter_prologue_scene(name: str) -> str:
         """프롤로그 장면에 들어가기 전 준비. 장면 이름을 그대로 돌려준다."""
         if name == "prologue":
             prologue.start()
+        elif name == "servant_guide":
+            servant_guide.start()
         return name
 
     def create_castle_exploration() -> CastleExplorationScene:
@@ -1068,12 +1068,11 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
     while running:
         dt = clock.tick(FPS) / 1000.0
 
-        # 장면·방에 맞는 배경음악. 같은 곡이면 아무것도 하지 않으므로 매 프레임 불러도 된다.
         music.set_volume(settings.music_volume)
         if scene_mode == "exploration":
             music.play_for_room(exploration.current_room_id)
         else:
-            music.play(scene_mode)   # title / prologue / puzzle
+            music.play(scene_mode)
 
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -1091,16 +1090,21 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
                 elif action == "quit":
                     running = False
 
-            elif scene_mode == "snow_prologue":
-                # 설원을 다 걸었거나 ESC로 건너뛰면 다음 프롤로그 장면으로.
-                if snow_prologue.handle_event(event):
-                    scene_mode = enter_prologue_scene(_next_prologue_scene("snow_prologue"))
-                    if scene_mode == "exploration":
-                        exploration = create_castle_exploration()
-
             elif scene_mode == "prologue":
                 if prologue.handle_event(event):
                     scene_mode = enter_prologue_scene(_next_prologue_scene("prologue"))
+                    if scene_mode == "exploration":
+                        exploration = create_castle_exploration()
+
+            elif scene_mode == "servant_guide":
+                if servant_guide.handle_event(event):
+                    scene_mode = enter_prologue_scene(_next_prologue_scene("servant_guide"))
+                    if scene_mode == "exploration":
+                        exploration = create_castle_exploration()
+
+            elif scene_mode == "snow_prologue":
+                if snow_prologue.handle_event(event):
+                    scene_mode = enter_prologue_scene(_next_prologue_scene("snow_prologue"))
                     if scene_mode == "exploration":
                         exploration = create_castle_exploration()
 
@@ -1119,6 +1123,29 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
         if scene_mode == "title":
             title_menu.update(dt)
             title_menu.draw(screen)
+        elif scene_mode == "prologue":
+            if prologue.update(dt):
+                scene_mode = enter_prologue_scene(_next_prologue_scene("prologue"))
+                if scene_mode == "exploration":
+                    exploration = create_castle_exploration()
+                    exploration.draw(screen)
+                elif scene_mode == "servant_guide":
+                    servant_guide.draw(screen)
+                else:
+                    snow_prologue.draw(screen)
+            else:
+                prologue.draw(screen)
+        elif scene_mode == "servant_guide":
+            servant_guide.update(dt)
+            if servant_guide.finished:
+                scene_mode = enter_prologue_scene(_next_prologue_scene("servant_guide"))
+                if scene_mode == "exploration":
+                    exploration = create_castle_exploration()
+                    exploration.draw(screen)
+                else:
+                    snow_prologue.draw(screen)
+            else:
+                servant_guide.draw(screen)
         elif scene_mode == "snow_prologue":
             snow_prologue.update(dt)
             if snow_prologue.finished:
@@ -1130,16 +1157,6 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
                     prologue.draw(screen)
             else:
                 snow_prologue.draw(screen)
-        elif scene_mode == "prologue":
-            if prologue.update(dt):
-                scene_mode = enter_prologue_scene(_next_prologue_scene("prologue"))
-                if scene_mode == "exploration":
-                    exploration = create_castle_exploration()
-                    exploration.draw(screen)
-                else:
-                    snow_prologue.draw(screen)
-            else:
-                prologue.draw(screen)
         elif scene_mode == "exploration":
             exploration.update(dt)
             exploration.draw(screen)

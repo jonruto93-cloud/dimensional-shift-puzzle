@@ -8,6 +8,15 @@ import random
 from typing import Protocol
 import pygame
 
+try:
+  from ui.dialogue import (
+      UITheme as SharedUITheme,
+      draw_speech_box as shared_draw_speech_box,
+  )
+except ImportError:
+  SharedUITheme = None
+  shared_draw_speech_box = None
+
 
 # ==============================================================================
 # [공통 기본 상수] - MainStory_game.py 기준 해상도 및 스프라이트 규격 유지
@@ -23,7 +32,8 @@ SCALE = 2.0
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_ASSET_DIR = BASE_DIR / "assets"
-DEFAULT_GANGSTER_DIR = DEFAULT_ASSET_DIR / "characters" / "Gangsters_1"
+DEFAULT_CHARACTERS_DIR = DEFAULT_ASSET_DIR / "characters"
+DEFAULT_GANGSTER_DIR = DEFAULT_CHARACTERS_DIR / "Gangsters_1"
 DEFAULT_PROLOGUE_DIR = DEFAULT_ASSET_DIR / "map" / "prologue"
 
 SPEAKER_PHILIP = "필립"
@@ -150,44 +160,99 @@ class PrologueConfig:
 
 
 # ==============================================================================
-# [대화창 UI 인터페이스 및 기본 렌더러] - 외부 UI 모듈로 교체 가능
+# [말풍선 UI 인터페이스 및 렌더러] - 본편 draw_speech_box / UITheme 통일
 # ==============================================================================
-def wrap_text(font: pygame.font.Font, text: str, max_width: int) -> list[str]:
-    """단어/문자 단위로 줄바꿈하여 대화창 가로 폭을 넘지 않게 분할한다."""
-    if max_width <= 0:
-        return [text]
+class _FallbackUITheme:
+    prop_bubble_bg = (27, 29, 37)
+    prop_bubble_border = (190, 180, 155)
+    player_bubble_bg = (35, 31, 48)
+    player_bubble_border = (225, 190, 110)
+    text_color = (245, 240, 225)
+    name_color = (235, 205, 145)
 
+
+def _wrap_bubble_text(text: str, font: pygame.font.Font, max_width: int) -> list[str]:
+    """본편 UI와 동일한 글자 단위 줄바꿈."""
     lines: list[str] = []
-    for paragraph in text.splitlines() or [""]:
-        words = paragraph.split(" ")
-        current = ""
-        for word in words:
-            candidate = word if not current else f"{current} {word}"
-            if font.size(candidate)[0] <= max_width:
-                current = candidate
-                continue
-
-            if current:
-                lines.append(current)
-                current = ""
-
-            if font.size(word)[0] <= max_width:
-                current = word
-            else:
-                chunk = ""
-                for ch in word:
-                    next_chunk = chunk + ch
-                    if font.size(next_chunk)[0] <= max_width or not chunk:
-                        chunk = next_chunk
-                    else:
-                        lines.append(chunk)
-                        chunk = ch
-                current = chunk
-
-        if current or not paragraph:
-            lines.append(current)
-
+    current_line = ""
+    for char in text:
+        test_line = current_line + char
+        if font.size(test_line)[0] <= max_width:
+            current_line = test_line
+        else:
+            if current_line:
+                lines.append(current_line)
+            current_line = char
+    if current_line:
+        lines.append(current_line)
     return lines or [""]
+
+
+def _fallback_draw_speech_box(
+    screen: pygame.Surface,
+    font: pygame.font.Font,
+    message: str,
+    anchor_rect: pygame.Rect,
+    bg_color: tuple[int, int, int],
+    border_color: tuple[int, int, int],
+    text_color: tuple[int, int, int] = (245, 245, 250),
+    speaker: str = "",
+    max_width: int = 520,
+) -> None:
+    padding_x = 20
+    padding_y = 15
+    name_height = 26 if speaker else 0
+
+    text_lines = _wrap_bubble_text(message, font, max_width)
+    line_height = font.get_linesize()
+    text_height = line_height * len(text_lines)
+
+    box_w = max(180, max(font.size(line)[0] for line in text_lines) + padding_x * 2)
+    box_h = text_height + padding_y * 2 + name_height
+    box_w = min(box_w, WIDTH - 32)
+
+    box_x = anchor_rect.centerx - box_w // 2
+    box_x = max(16, min(WIDTH - box_w - 16, box_x))
+
+    box_y = anchor_rect.top - box_h - 20
+    tail_direction = "up"
+    if box_y < 16:
+        box_y = anchor_rect.bottom + 20
+        tail_direction = "down"
+
+    box_y = max(16, min(HEIGHT - box_h - 16, box_y))
+    box_rect = pygame.Rect(box_x, box_y, box_w, box_h)
+
+    pygame.draw.rect(screen, bg_color, box_rect, border_radius=8)
+    pygame.draw.rect(screen, border_color, box_rect, 2, border_radius=8)
+
+    center_x = max(box_x + 18, min(box_x + box_w - 18, anchor_rect.centerx))
+    if tail_direction == "up":
+        points = [
+            (center_x - 9, box_rect.bottom - 1),
+            (center_x + 9, box_rect.bottom - 1),
+            (anchor_rect.centerx, anchor_rect.top - 5),
+        ]
+    else:
+        points = [
+            (center_x - 9, box_rect.top + 1),
+            (center_x + 9, box_rect.top + 1),
+            (anchor_rect.centerx, anchor_rect.bottom + 5),
+        ]
+
+    pygame.draw.polygon(screen, bg_color, points)
+    pygame.draw.polygon(screen, border_color, points, 2)
+
+    text_y = box_y + padding_y
+    if speaker:
+        name_surface = font.render(speaker, True, (235, 205, 145))
+        screen.blit(name_surface, (box_x + padding_x, text_y))
+        text_y += name_height
+
+    for line in text_lines:
+        text_surface = font.render(line, True, text_color)
+        screen.blit(text_surface, (box_x + padding_x, text_y))
+        text_y += line_height
 
 
 class DialogueRendererProtocol(Protocol):
@@ -195,68 +260,56 @@ class DialogueRendererProtocol(Protocol):
         self,
         screen: pygame.Surface,
         step: PrologueDialogueStep,
+        anchor_rect: pygame.Rect,
         hint_text: str = "다음 [Space / Enter / 클릭]",
     ) -> None: ...
 
 
-class DefaultDialogueBoxRenderer:
-    """자동 줄바꿈을 지원하는 기본 하단 대화창 렌더러."""
+class SpeechBubbleDialogueRenderer:
+    """본편과 동일한 말풍선(draw_speech_box) 스타일로 화자 머리 위에 대사를 출력한다."""
 
     def __init__(
         self,
         font: pygame.font.Font,
-        screen_width: int,
-        screen_height: int,
         theme: object | None = None,
+        max_width: int = 460,
     ):
         self.font = font
-        self.screen_width = screen_width
-        self.screen_height = screen_height
-        self.theme = theme
+        self.theme = theme or SharedUITheme or _FallbackUITheme
+        self.max_width = max_width
 
     def draw_dialogue(
         self,
         screen: pygame.Surface,
         step: PrologueDialogueStep,
+        anchor_rect: pygame.Rect,
         hint_text: str = "다음 [Space / Enter / 클릭]",
     ) -> None:
-        margin_x = 120
-        pad_x = 28
-        pad_top = 18
-        pad_bottom = 36
-        box_w = self.screen_width - margin_x * 2
-        text_max_w = box_w - pad_x * 2
-
-        wrapped_lines = wrap_text(self.font, step.text, text_max_w)
-        line_h = self.font.get_linesize() + 4
-        speaker_h = self.font.get_linesize() + 10 if step.speaker_label else 0
-        box_h = max(126, pad_top + speaker_h + len(wrapped_lines) * line_h + pad_bottom)
-        box_rect = pygame.Rect(margin_x, self.screen_height - box_h - 32, box_w, box_h)
-
-        panel = pygame.Surface((box_rect.width, box_rect.height), pygame.SRCALPHA)
-        panel.fill((14, 16, 24, 222))
-        screen.blit(panel, box_rect.topleft)
+        if not step.text:
+            return
 
         is_player = step.speaker == "player"
-        border_color = (255, 220, 128) if is_player else (195, 210, 232)
-        speaker_color = (255, 224, 138) if is_player else (185, 218, 250)
-        text_color = getattr(self.theme, "text_color", (242, 244, 250)) if self.theme is not None else (242, 244, 250)
+        if is_player:
+            bg_color = getattr(self.theme, "player_bubble_bg", (35, 31, 48))
+            border_color = getattr(self.theme, "player_bubble_border", (225, 190, 110))
+        else:
+            bg_color = getattr(self.theme, "prop_bubble_bg", (27, 29, 37))
+            border_color = getattr(self.theme, "prop_bubble_border", (190, 180, 155))
 
-        pygame.draw.rect(screen, border_color, box_rect, 2)
+        text_color = getattr(self.theme, "text_color", (245, 240, 225))
+        draw_fn = shared_draw_speech_box or _fallback_draw_speech_box
 
-        y_cursor = box_rect.y + pad_top
-        if step.speaker_label:
-            speaker_surf = self.font.render(step.speaker_label, True, speaker_color)
-            screen.blit(speaker_surf, (box_rect.x + pad_x, y_cursor))
-            y_cursor += speaker_h
-
-        for line in wrapped_lines:
-            line_surf = self.font.render(line, True, text_color)
-            screen.blit(line_surf, (box_rect.x + pad_x, y_cursor))
-            y_cursor += line_h
-
-        hint_surf = self.font.render(hint_text, True, (175, 185, 205))
-        screen.blit(hint_surf, (box_rect.right - hint_surf.get_width() - 22, box_rect.bottom - 28))
+        draw_fn(
+            screen,
+            self.font,
+            step.text,
+            anchor_rect,
+            bg_color,
+            border_color,
+            text_color=text_color,
+            speaker=step.speaker_label,
+            max_width=self.max_width,
+        )
 
 
 # ==============================================================================
@@ -296,15 +349,6 @@ def _build_placeholder_frames(
     pygame.draw.circle(surf, accent_color, head_center, int(w * 0.09))
     pygame.draw.rect(surf, (20, 22, 28), torso, 2, border_radius=6)
     return [surf]
-
-
-def _tint_frames(frames: list[pygame.Surface], tint: tuple[int, int, int]) -> list[pygame.Surface]:
-    tinted: list[pygame.Surface] = []
-    for frame in frames:
-        copy_surf = frame.copy()
-        copy_surf.fill(tint, special_flags=pygame.BLEND_RGBA_MULT)
-        tinted.append(copy_surf)
-    return tinted
 
 
 class SimpleSpriteAnimator:
@@ -359,14 +403,14 @@ class SimpleSpriteAnimator:
         return frames[self.frame_index % len(frames)]
 
 
-def _load_gangster_frames(
-    gangster_dir: Path,
+def _load_sprite_frames(
+    directory: Path,
     filename: str,
     frame_w: int,
     frame_h: int,
     scale: float,
 ) -> list[pygame.Surface] | None:
-    path = gangster_dir / filename
+    path = directory / filename
     if not path.exists():
         return None
     try:
@@ -424,11 +468,10 @@ def _load_background_image(
     return fallback_surface, False
 
 
-def _resolve_gangster_dir(asset_dir: Path) -> Path:
+def _resolve_characters_dir(asset_dir: Path) -> Path:
     candidates = [
-        asset_dir / "characters" / "Gangsters_1",
-        asset_dir / "Gangsters_1",
-        DEFAULT_GANGSTER_DIR,
+        asset_dir / "characters",
+        DEFAULT_CHARACTERS_DIR,
     ]
     for candidate in candidates:
         if candidate.exists():
@@ -476,11 +519,12 @@ class PrologueScene:
         self.dialogue_renderer: DialogueRendererProtocol = (
             dialogue_renderer
             if dialogue_renderer is not None
-            else DefaultDialogueBoxRenderer(font, self.width, self.height, theme=theme)
+            else SpeechBubbleDialogueRenderer(font, theme=theme)
         )
 
-        # 새 에셋 폴더 구조(assets/characters/Gangsters_1, assets/map/prologue) 기준 연결
-        self.gangster_dir = _resolve_gangster_dir(self.config.asset_dir)
+        # 새 캐릭터 에셋 폴더(assets/characters) 및 배경 폴더(assets/map/prologue) 연결
+        self.characters_dir = _resolve_characters_dir(self.config.asset_dir)
+        self.gangster_dir = self.characters_dir / "Gangsters_1"
         self.prologue_dir = _resolve_prologue_dir(self.config.asset_dir)
 
         fallback_office = _build_fallback_office_bg(self.width, self.height, self.config.floor_y)
@@ -530,22 +574,35 @@ class PrologueScene:
         self.dialogue_renderer = renderer
 
     def _create_player_animator(self, shared_animator: object | None) -> SimpleSpriteAnimator:
-        if shared_animator is not None and hasattr(shared_animator, "animations"):
+        # 1순위: assets/characters/philip_idle.png, philip_walk.png
+        idle_frames = _load_sprite_frames(
+            self.characters_dir, "philip_idle.png", self.config.frame_w, self.config.frame_h, self.config.scale
+        )
+        walk_frames = _load_sprite_frames(
+            self.characters_dir, "philip_walk.png", self.config.frame_w, self.config.frame_h, self.config.scale
+        )
+
+        # 2순위: 외부 전달 애니메이터
+        if (idle_frames is None or walk_frames is None) and shared_animator is not None and hasattr(shared_animator, "animations"):
             try:
                 anims = shared_animator.animations
-                idle_frames = [f.copy() for f in anims["idle"]["right"]]
-                walk_frames = [f.copy() for f in anims["walk"]["right"]]
-                if idle_frames and walk_frames:
-                    return SimpleSpriteAnimator(idle_frames, walk_frames)
+                if idle_frames is None:
+                    idle_frames = [f.copy() for f in anims["idle"]["right"]]
+                if walk_frames is None:
+                    walk_frames = [f.copy() for f in anims["walk"]["right"]]
             except (KeyError, AttributeError, TypeError):
                 pass
 
-        idle_frames = _load_gangster_frames(
-            self.gangster_dir, "Idle.png", self.config.frame_w, self.config.frame_h, self.config.scale
-        )
-        walk_frames = _load_gangster_frames(
-            self.gangster_dir, "Walk.png", self.config.frame_w, self.config.frame_h, self.config.scale
-        )
+        # 3순위: 기존 Gangsters_1 폴백
+        if idle_frames is None:
+            idle_frames = _load_sprite_frames(
+                self.gangster_dir, "Idle.png", self.config.frame_w, self.config.frame_h, self.config.scale
+            )
+        if walk_frames is None:
+            walk_frames = _load_sprite_frames(
+                self.gangster_dir, "Walk.png", self.config.frame_w, self.config.frame_h, self.config.scale
+            )
+
         if idle_frames is None and walk_frames is not None:
             idle_frames = [walk_frames[0]]
         if walk_frames is None and idle_frames is not None:
@@ -563,25 +620,34 @@ class PrologueScene:
         return SimpleSpriteAnimator(idle_frames, walk_frames)
 
     def _create_servant_animator(self, fallback_player: SimpleSpriteAnimator) -> SimpleSpriteAnimator:
-        idle_frames = _load_gangster_frames(
-            self.gangster_dir, "Idle_2.png", self.config.frame_w, self.config.frame_h, self.config.scale
+        # 1순위: assets/characters/male_servant_idle.png, male_servant_walk.png
+        idle_frames = _load_sprite_frames(
+            self.characters_dir, "male_servant_idle.png", self.config.frame_w, self.config.frame_h, self.config.scale
         )
+        walk_frames = _load_sprite_frames(
+            self.characters_dir, "male_servant_walk.png", self.config.frame_w, self.config.frame_h, self.config.scale
+        )
+
+        # 2순위: 기존 Gangsters_1 폴백
         if idle_frames is None:
-            idle_frames = _load_gangster_frames(
+            idle_frames = _load_sprite_frames(
+                self.gangster_dir, "Idle_2.png", self.config.frame_w, self.config.frame_h, self.config.scale
+            )
+        if idle_frames is None:
+            idle_frames = _load_sprite_frames(
                 self.gangster_dir, "Idle.png", self.config.frame_w, self.config.frame_h, self.config.scale
             )
-        walk_frames = _load_gangster_frames(
-            self.gangster_dir, "Walk.png", self.config.frame_w, self.config.frame_h, self.config.scale
-        )
+        if walk_frames is None:
+            walk_frames = _load_sprite_frames(
+                self.gangster_dir, "Walk.png", self.config.frame_w, self.config.frame_h, self.config.scale
+            )
 
         if idle_frames is None:
             idle_frames = fallback_player.animations["idle"]["right"]
         if walk_frames is None:
             walk_frames = fallback_player.animations["walk"]["right"]
 
-        servant_idle = _tint_frames(idle_frames, (205, 212, 232))
-        servant_walk = _tint_frames(walk_frames, (205, 212, 232))
-        return SimpleSpriteAnimator(servant_idle, servant_walk, idle_duration=0.15, walk_duration=0.10)
+        return SimpleSpriteAnimator(idle_frames, walk_frames, idle_duration=0.15, walk_duration=0.10)
 
     def _init_snow_particles(self) -> list[SnowParticle]:
         particles: list[SnowParticle] = []
@@ -781,6 +847,17 @@ class PrologueScene:
         y = int(self.active_floor_y - self.draw_h)
         return pygame.Rect(int(self.servant_x), y, self.draw_w, self.draw_h)
 
+    def _get_bubble_anchor_rect(self, speaker: str) -> pygame.Rect:
+        """스프라이트 상단 투명 여백을 보정해 캐릭터 머리 바로 위를 가리키는 anchor_rect를 반환한다."""
+        base_rect = self._get_player_rect() if speaker == "player" else self._get_servant_rect()
+        head_offset = int(self.draw_h * 0.36)
+        return pygame.Rect(
+            base_rect.x,
+            base_rect.y + head_offset,
+            base_rect.width,
+            max(32, base_rect.height - head_offset),
+        )
+
     def _draw_knock_cue(self, screen: pygame.Surface) -> None:
         """왼쪽 큰 문 쪽 노크 연출 표시."""
         pulse = 0.5 + 0.5 * math.sin(self.state_elapsed * 14.0)
@@ -805,7 +882,8 @@ class PrologueScene:
     def _draw_dialogue_ui(self, screen: pygame.Surface) -> None:
         step = self.current_dialogue_step
         if step is not None:
-            self.dialogue_renderer.draw_dialogue(screen, step)
+            anchor_rect = self._get_bubble_anchor_rect(step.speaker)
+            self.dialogue_renderer.draw_dialogue(screen, step, anchor_rect)
 
     def _draw_office_scene(self, screen: pygame.Surface) -> None:
         screen.blit(self.office_bg, (0, 0))
