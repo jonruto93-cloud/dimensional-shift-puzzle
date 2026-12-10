@@ -121,7 +121,7 @@ ALL_KNOWN_CLUE_DETAILS: dict[str, dict[str, str]] = {
         "room_label": "영주의 집무실",
         "detail": (
             "영주의 집무실 밀서함과 잠긴 가방에서 확인한 기록. 옷장 속 작은 놋쇠 열쇠로 "
-            "잠긴 가방을 열어 확보했으며, 헨리 마크로프트가 추적하던 비밀과 음모 추적 흔적이 담겨 있다."
+            "잠긴 가방을 열어 확보했으며, 헨리 마크로프트가 추적하던 비밀과 음모의 흔적이 담겨 있다."
         ),
     },
 }
@@ -1765,7 +1765,7 @@ class MidgameInvestigationController:
             pygame.draw.rect(screen, (220, 185, 90), b_rect, width=1, border_radius=5)
             screen.blit(b_surf, b_surf.get_rect(center=b_rect.center))
 
-        hint = self.small_font.render("A/D 또는 ←/→ 이동   W/↑ 문 이동   E 조사/대화   I/Tab 단서창   ESC 종료", True, (220, 228, 240))
+        hint = self.small_font.render("A/D 또는 ←/→ 이동   W/↑ 문 이동   E 조사/대화   I/Tab 단서창   ESC 메뉴", True, (220, 228, 240))
         screen.blit(hint, (WIDTH // 2 - hint.get_width() // 2, HEIGHT - 34))
 
         if self._fade_alpha > 0.0:

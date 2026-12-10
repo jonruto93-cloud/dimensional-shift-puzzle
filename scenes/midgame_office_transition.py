@@ -799,7 +799,7 @@ class MidgameOfficeTransitionScene:
                 )
 
             if not hide_hints and not cur_line.hide_interaction_hint:
-                hint = self.small_font.render("E / Space / Enter 대사 진행   ESC 종료", True, (220, 228, 240))
+                hint = self.small_font.render("E / Space / Enter 대사 진행   ESC 일시정지", True, (220, 228, 240))
                 screen.blit(hint, (WIDTH // 2 - hint.get_width() // 2, HEIGHT - 34))
 
         if not hide_hints:

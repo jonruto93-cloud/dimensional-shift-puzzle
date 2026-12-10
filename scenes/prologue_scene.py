@@ -545,5 +545,5 @@ class PrologueScene:
             screen.blit(self._fade_surface, (0, 0))
 
         if not self.is_finished:
-            hint = self.font.render("건너뛰기 [ESC / Tab]  |  진행 [Space / Enter]", True, (205, 210, 225))
+            hint = self.font.render("일시정지 [ESC]  |  진행 [Space / Enter / E / 클릭]", True, (205, 210, 225))
             screen.blit(hint, (self.width - hint.get_width() - 20, 18))

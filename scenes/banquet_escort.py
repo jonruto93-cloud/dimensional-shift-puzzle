@@ -697,7 +697,7 @@ class BanquetEscortScene:
         screen.blit(info, (20, 12))
 
         hint = self.small_font.render(
-            "←/→ 이동   Shift 달리기   W/↑ 계단 진입   E / Space / Enter 대사   ESC 종료",
+            "←/→ 이동   Shift 달리기   W/↑ 계단 진입   E / Space / Enter 대사",
             True,
             (220, 228, 240),
         )

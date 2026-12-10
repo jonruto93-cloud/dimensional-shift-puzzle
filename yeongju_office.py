@@ -228,7 +228,7 @@ def draw_reward_popup(surf, fonts, reward, location):
             s = fs.render(line, True, GOLD)
             surf.blit(s, s.get_rect(center=(box.centerx, y + 8)))
             y += 24
-    hint = fs.render(f"획득 장소: {location}   |   R: 다시 하기   ESC: 종료", True, SUB)
+    hint = fs.render(f"획득 장소: {location}   |   R: 다시 하기   ESC: 닫기", True, SUB)
     surf.blit(hint, hint.get_rect(center=(box.centerx, box.bottom - 30)))
 
 
@@ -341,7 +341,7 @@ class RoomScene:
             msg = msg[:-2] + "…"
         surf.blit(fs.render(msg, True, TEXT), (bar.x + 12, bar.y + 8))
         self.retry_btn.draw(surf, fs)
-        surf.blit(fs.render("R: 다시 하기   ESC: 종료", True, SUB), (40, 700))
+        surf.blit(fs.render("R: 다시 하기   ESC: 닫기", True, SUB), (40, 700))
 
         if self.done:
             draw_reward_popup(surf, (self.f, self.fs, self.fb), self.data["reward"],

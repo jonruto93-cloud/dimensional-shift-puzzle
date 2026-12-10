@@ -973,7 +973,7 @@ class SnowPrologueScene:
         else:
             action_hint = "오른쪽으로 이동하여 계속 진행하세요 (→)"
 
-        text = f"{action_hint}  |  ←/→ 이동   Shift 달리기   ESC 건너뛰기"
+        text = f"{action_hint}  |  ←/→ 이동   Shift 달리기   ESC 일시정지"
         shadow = self.small_font.render(text, True, (10, 16, 26))
         main = self.small_font.render(text, True, (236, 242, 252))
         x = WIDTH // 2 - main.get_width() // 2

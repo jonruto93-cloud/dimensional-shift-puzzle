@@ -326,7 +326,7 @@ class MercerAudienceScene:
         info = self.font.render(f"{room.name}  |  {status}", True, (235, 240, 250))
         screen.blit(info, (20, 12))
 
-        hint = self.small_font.render("E / Space / Enter 대사 진행   ESC 종료", True, (220, 228, 240))
+        hint = self.small_font.render("E / Space / Enter 대사 진행", True, (220, 228, 240))
         screen.blit(hint, (WIDTH // 2 - hint.get_width() // 2, HEIGHT - 34))
 
 
