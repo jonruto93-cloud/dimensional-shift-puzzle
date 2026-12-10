@@ -1,27 +1,55 @@
 """
-헨리 마크로프트 사건 - 방 조사 퍼즐
+헨리 마크로프트 사건 - 영주의 집무실 밀서함 조사 퍼즐 (guest_room_puzzle.py)
 
-퍼즐 1. 영주의 집무실 : 방을 조사해 서랍 자물쇠 번호를 추리 -> [악덕 귀족 소문 장부]
-퍼즐 2. 귀빈실 1호   : 밀서함에서 수상한 밀서를 찾아 그 속의 추리 퍼즐을 풀고,
-                       방에서 가방 열쇠를 찾아 잠긴 가방을 열기 -> [숨겨진 방의 열쇠]
+영주의 집무실 밀서함에서 수상한 밀서를 찾아 그 속의 추리 퍼즐을 풀고,
+방에서 가방 열쇠를 찾아 잠긴 가방을 열기 -> [숨겨진 방의 열쇠] / [잠긴 가방/밀서함]
 
-조작: 마우스 클릭 / 1, 2: 퍼즐 전환 / R: 다시 하기 / ESC: 종료
-실행: python -m pip install pygame  ->  python "귀빈실1호"
+조작: 마우스 클릭 / R: 다시 하기 / ESC: 닫기·종료
+실행: python guest_room_puzzle.py
 """
+from __future__ import annotations
+
+from dataclasses import dataclass
 import math
 import os
+from pathlib import Path
 import sys
-
 import pygame
 
 # ---------------------------------------------------------------------------
-# 화면/색상 설정
+# 경로 & 화면/색상 설정
 # ---------------------------------------------------------------------------
+_HERE = Path(__file__).resolve().parent
+PROJECT_ROOT = _HERE.parent if _HERE.name in ("scenes", "puzzles", "game-test") else _HERE
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+BASE_DIR = str(PROJECT_ROOT)
+
+try:
+    from castle_map_data import PuzzleResult, PuzzleTrigger
+except ImportError:
+    @dataclass
+    class PuzzleTrigger:  # type: ignore[no-redef]
+        puzzle_id: str
+        required_clues: list[str]
+        reward_clue_id: str | None = None
+        unlocks_door_id: str | None = None
+        title: str = "방 조사 퍼즐"
+        question: str = ""
+
+    @dataclass
+    class PuzzleResult:  # type: ignore[no-redef]
+        puzzle_id: str
+        cleared: bool
+        unlocked_clues: list[str]
+        unlocked_doors: list[str]
+        note: str = ""
+
+
 WIDTH, HEIGHT = 1240, 720
 FPS = 60
-MAX_SEARCH = 3  # 귀빈실 수색 기회
-
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+MAX_SEARCH = 3  # 영주의 집무실 수색 기회
 
 BG = (20, 16, 14)
 PANEL = (38, 30, 26)
@@ -39,55 +67,17 @@ INK = (55, 40, 28)
 
 
 # ---------------------------------------------------------------------------
-# 퍼즐 1 데이터 : 영주의 집무실
+# 밀서함 연동 퍼즐 데이터 : 영주의 집무실
 #   rect 는 office.png 배경 속 실제 가구 위치에 맞춘 화면 절대 좌표
 # ---------------------------------------------------------------------------
-OFFICE = {
-    "code": "office_rumor_ledger",
+GUEST_ROOM = {
+    "code": "office_letterbox_bag",
     "bg_file": "office.png",
     "title": "영주의 집무실",
-    "goal": "잠긴 서랍을 열어 숨겨진 기록을 찾으세요.",
-    "objects": [
-        {"id": "drawer", "name": "잠긴 서랍", "rect": (320, 418, 46, 33),
-         "desc": "숫자 네 자리 자물쇠가 달린 책상 서랍. 클릭하면 번호를 맞춰 볼 수 있다."},
-        {"id": "trash", "name": "휴지통", "rect": (286, 467, 44, 39),
-         "desc": "구겨진 쪽지가 하나 들어 있다.",
-         "note": "구겨진 쪽지: \"서랍 번호는 세금 걷는 날. 달 두 자리와 날 두 자리를 "
-                 "잊지 않게 거꾸로 적어 둔다. — H\""},
-        {"id": "desk", "name": "집무 책상", "rect": (208, 391, 172, 75), "label": "top",
-         "desc": "서류가 가지런히 정리된 집무 책상. 오른쪽 아래에 잠긴 서랍이 있다."},
-        {"id": "calendar", "name": "벽 달력", "rect": (140, 302, 52, 72),
-         "desc": "올해 달력. 몇몇 날짜에 기호가 그려져 있다.",
-         "note": "벽 달력: 3월 2일 ◆ / 9월 14일 ▲ / 10월 21일 ◆ / 12월 3일 ●"},
-        {"id": "papers", "name": "서류 더미", "rect": (96, 437, 139, 41),
-         "desc": "집사가 정리해 둔 일정표가 맨 위에 있다.",
-         "note": "집사의 일정표: \"◆ 사냥 대회  ● 겨울 연회  ▲ 영민들이 금화를 바치러 오는 날\""},
-        {"id": "fireplace", "name": "벽난로", "rect": (366, 343, 108, 114),
-         "desc": "불이 꺼진 벽난로. 재 속에는 아무것도 없다."},
-        {"id": "bookshelf", "name": "책장", "rect": (474, 273, 92, 192),
-         "desc": "영지 법전과 지도가 꽂혀 있다. 특별한 것은 없다."},
-    ],
-    "answer_code": "4190",   # 징수일 ▲ 9월 14일 -> 0914 -> 거꾸로 4190
-    "reward": {
-        "name": "악덕 귀족 소문 장부",
-        "desc": "헨리 마크로프트가 영민을 수탈하던 폭군처럼 묘사된 초기 기록.",
-        "extra": None,
-    },
-}
-
-
-# ---------------------------------------------------------------------------
-# 퍼즐 2 데이터 : 귀빈실 1호
-#   rect 는 guest_room.png 배경 속 실제 가구 위치에 맞춘 화면 절대 좌표
-# ---------------------------------------------------------------------------
-GUEST_ROOM = {
-    "code": "guest_room_bag",
-    "bg_file": "guest_room.png",
-    "title": "귀빈실 1호",
-    "goal": "밀서 속 수상한 페이지를 찾아 가방 열쇠를 숨긴 곳을 추리하세요.",
+    "goal": "밀서함 속 수상한 밀서를 찾아 가방 열쇠를 숨긴 곳을 추리하세요.",
     "objects": [
         {"id": "letterbox", "name": "밀서함", "rect": (312, 374, 32, 29), "candidate": False,
-         "desc": "헨리의 이니셜이 새겨진 밀서함. 잠겨 있지 않다."},
+         "desc": "영주의 집무실 책상 위 밀서함. 잠겨 있지 않다."},
         {"id": "clock", "name": "탁상시계", "rect": (348, 379, 26, 27), "candidate": False,
          "desc": "3시 15분에 멈춘 탁상시계. 12시 눈금이 벽난로가 있는 벽을 향하도록 놓여 있다."},
         {"id": "bag", "name": "잠긴 가방", "rect": (346, 441, 50, 41), "candidate": False,
@@ -95,31 +85,32 @@ GUEST_ROOM = {
         {"id": "fireplace", "name": "벽난로", "rect": (368, 343, 96, 108), "candidate": True,
          "desc": "재가 수북한 벽난로. 누군가 최근에 재를 뒤적인 흔적이 있다."},
         {"id": "bookshelf", "name": "책장", "rect": (128, 275, 96, 155), "candidate": True,
-         "desc": "책 몇 권이 거꾸로 꽂혀 있다. 누군가 이미 뒤진 듯하다."},
-        {"id": "bed", "name": "침대", "rect": (78, 424, 194, 95), "candidate": True,
-         "desc": "손님용 침대. 머리맡 베개가 반듯하게 정리되어 있다."},
+         "desc": "영지 법전과 지도가 꽂힌 책장. 책 몇 권이 삐뚤게 꽂혀 있다."},
+        {"id": "bed", "name": "휴식용 침상", "rect": (78, 424, 194, 95), "candidate": True,
+         "desc": "집무실 한쪽의 휴식용 침상. 머리맡 베개가 반듯하게 정리되어 있다."},
         {"id": "mirror", "name": "전신 거울", "rect": (462, 327, 52, 130), "candidate": True,
-         "desc": "방 전체가 비치는 전신 거울. 책상 쪽이 훤히 보인다."},
+         "desc": "집무실 내부가 비치는 전신 거울. 책상 쪽이 훤히 보인다."},
         {"id": "wardrobe", "name": "옷장", "rect": (534, 310, 35, 153), "candidate": True,
-         "desc": "동쪽 벽에 붙은 커다란 옷장. 손님 외투가 몇 벌 걸려 있다."},
+         "desc": "동쪽 벽에 붙은 커다란 옷장. 외투와 망토가 몇 벌 걸려 있다."},
         {"id": "plant", "name": "창가 화분", "rect": (512, 383, 28, 72), "candidate": True,
          "desc": "동쪽 창가의 화분. 흙이 촉촉하다. 오늘 아침에도 물을 준 듯하다."},
-        {"id": "desk", "name": "책상", "rect": (220, 395, 160, 75), "candidate": True,
-         "desc": "방 한가운데 놓인 손님용 책상. 위에 밀서함과 탁상시계가 있다."},
+        {"id": "desk", "name": "집무 책상", "rect": (220, 395, 160, 75), "candidate": True,
+         "desc": "영주의 집무 책상. 위에 밀서함과 탁상시계가 있다."},
     ],
     "letters": [
-        {"title": "연회 준비 보고", "suspicious": False,
-         "text": "12월 1일. 헨리 경께. 대연회장 좌석 배치와 포도주 수량을 보고드립니다. "
-                 "귀빈은 모두 열두 분이며, 귀빈실 1호는 따로 비워 두었습니다. — 집사 올림"},
-        {"title": "세금 장부 정정 건", "suspicious": False,
-         "text": "11월 20일. 헨리 경께. 남쪽 마을 세금 장부의 오기를 바로잡았습니다. "
-                 "영민들 사이에 도는 소문은 근거가 없으니 개의치 마십시오. — 회계관 올림"},
-        {"title": "짧은 쪽지", "suspicious": True,
-         "text": "손님방은 늘 따뜻하게 유지할 것. — H   "
-                 "(날짜도 받는 사람도 없다. 종이 가장자리에 깨알 같은 글씨가 빼곡하다.)"},
-        {"title": "귀빈 초대장 사본", "suspicious": False,
-         "text": "11월 28일. 마크로프트 가의 겨울 연회에 귀하를 정중히 초대합니다. "
-                 "귀빈실은 동관 1호로 준비해 두겠습니다. — 헨리 마크로프트"},
+        {"title": "겨울 연회 초대 명단", "suspicious": False,
+         "text": "11월 28일. 모란트 머서 영주께. 다가오는 겨울 연회에 초대된 귀족 명단과 "
+                 "1호 객실 배정 내역을 올립니다. 헨리 마크로프트 자작 역시 명단에 포함되어 있습니다. — 집사 올림"},
+        {"title": "연회 재개 및 소문 보고", "suspicious": False,
+         "text": "귀빈실에서 마크로프트 자작의 시신이 발견된 뒤 성내가 잠시 어수선했으나, "
+                 "자작의 악덕 소문과 영주의 평정 유지 방침에 따라 연회는 다시 이어지고 있습니다. — 집사 올림"},
+        {"title": "수상한 짧은 쪽지", "suspicious": True,
+         "text": "계획이 탄로나기 전에 움직일 것. — H   "
+                 "(수신인도 날짜도 적혀 있지 않다. 독살 의심과 하인·집사 수사가 오가는 와중에 "
+                 "종이 가장자리 여백에 깨알 같은 추리 글씨가 빼곡하다.)"},
+        {"title": "폭설 고립 및 수사 보고", "suspicious": False,
+         "text": "사건 당일부터 쏟아진 폭설로 영지 밖으로 나간 마차는 없습니다. "
+                 "외상 없는 독살 정황과 깨진 와인잔, 빚 독촉장 때문에 하인 클라라가 의심받고 있습니다. — 경비 보고"},
     ],
     "riddle": [
         "그 자의 계획이 실행되기 전에 막아야 한다.",
@@ -136,7 +127,7 @@ GUEST_ROOM = {
     "found_msg": "옷장 안 외투 주머니에서 [작은 놋쇠 열쇠]를 찾았다! 소지품에서 열쇠를 골라 가방을 클릭하세요.",
     "reward": {
         "name": "숨겨진 방의 열쇠",
-        "desc": "잠긴 가방 속 오래된 철제 열쇠. 헨리가 그 자의 계획을 막으려고 숨겨 둔 방으로 이어진다.",
+        "desc": "잠긴 가방 속 오래된 철제 열쇠. 헨리가 그 자의 계획을 막으려고 숨겨 둔 비밀로 이어진다.",
         "extra": "추가 단서 [잠긴 가방/밀서함]: 헨리가 어떤 인물의 계획을 막기 위해 움직였다는 흔적",
     },
 }
@@ -145,7 +136,7 @@ GUEST_ROOM = {
 # ---------------------------------------------------------------------------
 # 배경 / UI 이미지 로더
 # ---------------------------------------------------------------------------
-_UI_CACHE = {}
+_UI_CACHE: dict[tuple, pygame.Surface | None] = {}
 
 
 def load_asset_image(subfolders, filename, size):
@@ -155,6 +146,7 @@ def load_asset_image(subfolders, filename, size):
     img = None
     candidates = [
         os.path.join(BASE_DIR, *subfolders, filename),
+        os.path.join(BASE_DIR, "assets", "map", "rooms", filename),
         os.path.join(BASE_DIR, "game-test", *subfolders, filename),
         os.path.join(*subfolders, filename),
         os.path.join(BASE_DIR, filename),
@@ -263,7 +255,7 @@ def chip_layout(names, font, x, y, max_w, gap=8, h=28):
     return out
 
 
-def draw_reward_popup(surf, fonts, reward, location):
+def draw_reward_popup(surf, fonts, reward, location, standalone: bool = True):
     f, fs, fb = fonts
     shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
     shade.fill((0, 0, 0, 175))
@@ -285,7 +277,11 @@ def draw_reward_popup(surf, fonts, reward, location):
             s = fs.render(line, True, GOLD)
             surf.blit(s, s.get_rect(center=(box.centerx, y + 8)))
             y += 24
-    hint = fs.render(f"획득 장소: {location}   |   R: 다시 하기   1/2: 퍼즐 전환", True, SUB)
+    if standalone:
+        hint_txt = f"획득 장소: {location}   |   R: 다시 하기   ESC: 종료"
+    else:
+        hint_txt = f"획득 장소: {location}   |   [Space / Enter / 클릭] 단서 수첩에 기록하고 돌아가기"
+    hint = fs.render(hint_txt, True, SUB)
     surf.blit(hint, hint.get_rect(center=(box.centerx, box.bottom - 30)))
 
 
@@ -294,16 +290,24 @@ def draw_reward_popup(surf, fonts, reward, location):
 #   왼쪽: 방 배경 + 가구 클릭 + 소지품 / 오른쪽: 조사 내용 패널 / 아래: 메시지
 # ---------------------------------------------------------------------------
 class RoomScene:
-    def __init__(self, data, fonts):
+    def __init__(self, data, fonts, standalone: bool = True, mouse_offset: tuple[int, int] = (0, 0)):
         self.data = data
         self.f, self.fs, self.fb = fonts
+        self.standalone = standalone
+        self.mouse_offset = mouse_offset
         self.objects = [dict(o, rect=pygame.Rect(o["rect"])) for o in data["objects"]]
         self.by_id = {o["id"]: o for o in self.objects}
         self.left = pygame.Rect(50, 128, 545, 498)
         self.room = pygame.Rect(75, 182, 495, 360)
         self.right = pygame.Rect(613, 128, 573, 498)
         self.retry_btn = Button((942, 653, 120, 36), "다시 하기 [R]")
+        self.close_overlay_btn = Button((1072, 653, 114, 36), "닫기 [ESC]")
         self.reset()
+
+    def _local_mouse_pos(self, pos: tuple[int, int] | None = None) -> tuple[int, int]:
+        mx, my = pos if pos is not None else pygame.mouse.get_pos()
+        ox, oy = self.mouse_offset
+        return (mx - ox, my - oy)
 
     # ----- 자식 클래스가 채우는 부분 -----
     def reset(self):
@@ -350,18 +354,19 @@ class RoomScene:
             self.reset()
 
     def handle_click(self, pos):
-        if self.retry_btn.hit(pos):
+        local_pos = self._local_mouse_pos(pos)
+        if self.retry_btn.hit(local_pos):
             self.reset()
             return
         if self.done:
             return
-        if self.click_panel(pos):
+        if self.click_panel(local_pos):
             return
         for name, r in self.inventory_chips():
-            if r.collidepoint(pos):
+            if r.collidepoint(local_pos):
                 self.selected_item = None if self.selected_item == name else name
                 return
-        obj = self.object_at(pos)
+        obj = self.object_at(local_pos)
         if obj:
             self.on_object(obj)
 
@@ -398,12 +403,21 @@ class RoomScene:
             msg = msg[:-2] + "…"
         surf.blit(fs.render(msg, True, TEXT), (bar.x + 12, bar.y + 8))
         self.retry_btn.draw(surf, fs)
-        surf.blit(fs.render("[1: 영주의 집무실 | 2: 귀빈실 1호]   R: 다시 하기   ESC: 종료",
-                            True, SUB), (40, 700))
+        if not self.standalone:
+            self.close_overlay_btn.draw(surf, fs)
+            footer_txt = "마우스 클릭: 조사/선택   |   R: 다시 하기   |   ESC: 탐험으로 돌아가기"
+        else:
+            footer_txt = "R: 다시 하기   ESC: 종료"
+        surf.blit(fs.render(footer_txt, True, SUB), (40, 700))
 
         if self.done:
-            draw_reward_popup(surf, (self.f, self.fs, self.fb), self.data["reward"],
-                              self.data["title"])
+            draw_reward_popup(
+                surf,
+                (self.f, self.fs, self.fb),
+                self.data["reward"],
+                self.data["title"],
+                standalone=self.standalone,
+            )
             self.retry_btn.draw(surf, fs)
 
     def draw_room(self, surf, t):
@@ -422,7 +436,7 @@ class RoomScene:
             pygame.draw.rect(surf, FLOOR, self.room)
         pygame.draw.rect(surf, WALL, self.room, 3)
 
-        hover = self.object_at(pygame.mouse.get_pos())
+        hover = self.object_at(self._local_mouse_pos())
         for o in sorted(self.objects, key=lambda o: -o["rect"].w * o["rect"].h):
             r = o["rect"]
             edge = self.object_edge(o, t)
@@ -493,146 +507,13 @@ def draw_clock(surf, center):
 
 
 # ---------------------------------------------------------------------------
-# 퍼즐 1 : 영주의 집무실 (방 조사 -> 수첩 정리 -> 서랍 자물쇠 번호 추리)
-# ---------------------------------------------------------------------------
-class OfficeScene(RoomScene):
-    def __init__(self, data, fonts):
-        self.wheel_up = [Button((690 + i * 90, 194, 60, 30), "▲") for i in range(4)]
-        self.wheel_down = [Button((690 + i * 90, 294, 60, 30), "▼") for i in range(4)]
-        self.open_btn = Button((690, 338, 150, 34), "서랍 열기", GREEN)
-        self.close_btn = Button((860, 338, 170, 34), "자물쇠에서 물러나기")
-        super().__init__(data, fonts)
-
-    def reset(self):
-        super().reset()
-        self.notes = []          # 수첩에 기록된 물건 id
-        self.digits = [0, 0, 0, 0]
-        self.lock_view = False
-        self.tries = 0
-
-    def phase_tag(self):
-        return ("해결", GREEN) if self.done else ("1단계: 집무실 조사", GOLD)
-
-    def status_text(self):
-        return f"수첩 {len(self.notes)}개 | 자물쇠 시도 {self.tries}회"
-
-    def on_object(self, obj):
-        self.info = obj
-        if obj["id"] == "drawer":
-            self.lock_view = True
-            self.say("자물쇠 번호를 ▲▼로 맞추고 [서랍 열기]를 누르세요.", GOLD)
-            return
-        self.lock_view = False
-        if obj.get("note") and obj["id"] not in self.notes:
-            self.notes.append(obj["id"])
-            self.say(f"[{obj['name']}] 조사 - 수첩에 기록했습니다.", GREEN)
-        else:
-            self.say(obj["desc"])
-
-    def note_chips(self):
-        names = [self.by_id[i]["name"] for i in self.notes]
-        if self.lock_view:
-            layout = chip_layout(names, self.fs, 650, 536, 499)
-        else:
-            layout = chip_layout(names, self.fs, 672, 370, 206)
-        return [(self.notes[k], r) for k, (_, r) in enumerate(layout)]
-
-    def click_panel(self, pos):
-        for oid, r in self.note_chips():
-            if r.collidepoint(pos):
-                self.info = self.by_id[oid]
-                return True
-        if not self.lock_view:
-            return False
-        for i in range(4):
-            if self.wheel_up[i].hit(pos):
-                self.digits[i] = (self.digits[i] + 1) % 10
-                return True
-            if self.wheel_down[i].hit(pos):
-                self.digits[i] = (self.digits[i] - 1) % 10
-                return True
-        if self.open_btn.hit(pos):
-            self.try_open()
-            return True
-        if self.close_btn.hit(pos):
-            self.lock_view = False
-            return True
-        return False
-
-    def try_open(self):
-        self.tries += 1
-        code = "".join(map(str, self.digits))
-        if code == self.data["answer_code"]:
-            self.done = True
-            self.inventory.append(self.data["reward"]["name"])
-            self.say(f"딸깍! 서랍이 열렸다. [{self.data['reward']['name']}]를 발견했습니다.", GREEN)
-        else:
-            self.say(f"{code} - 자물쇠가 꿈쩍도 하지 않는다. 수첩을 다시 살펴보세요.", RED)
-
-    def draw_panel(self, surf, t):
-        f, fs = self.f, self.fs
-        if self.lock_view:
-            surf.blit(f.render("서랍 자물쇠", True, GOLD), (714, 158))
-            surf.blit(fs.render("숫자 네 자리를 맞추세요.", True, SUB), (846, 162))
-            for i in range(4):
-                self.wheel_up[i].draw(surf, fs)
-                self.wheel_down[i].draw(surf, fs)
-                box = pygame.Rect(690 + i * 90, 232, 60, 54)
-                pygame.draw.rect(surf, PAPER, box, border_radius=6)
-                d = self.fb.render(str(self.digits[i]), True, INK)
-                surf.blit(d, d.get_rect(center=box.center))
-            self.open_btn.draw(surf, fs)
-            self.close_btn.draw(surf, fs)
-            info_y, note_y = 380, 504
-        else:
-            info_y, note_y = 158, 302
-
-        surf.blit(f.render("조사 내용", True, GOLD), (650 if self.lock_view else 714, info_y))
-        self.draw_info(surf, info_y + 28, h=88 if self.lock_view else 104)
-
-        surf.blit(f.render("수첩", True, GOLD), (650, note_y))
-        surf.blit(fs.render("(이름을 누르면 내용을 다시 봅니다)", True, SUB), (702, note_y + 3))
-
-        if self.lock_view:
-            if not self.notes:
-                surf.blit(fs.render("아직 기록이 없습니다.", True, SUB), (650, note_y + 32))
-            for oid, r in self.note_chips():
-                active = self.info is self.by_id[oid]
-                pygame.draw.rect(surf, CHIP, r, border_radius=6)
-                pygame.draw.rect(surf, GOLD if active else (110, 90, 70), r,
-                                 2 if active else 1, border_radius=6)
-                s = fs.render(self.by_id[oid]["name"], True, TEXT)
-                surf.blit(s, s.get_rect(center=r.center))
-        else:
-            book_rect = pygame.Rect(640, 336, 519, 256)
-            draw_open_notebook(surf, book_rect)
-
-            if not self.notes:
-                surf.blit(fs.render("아직 기록이 없습니다.", True, (115, 92, 68)), (674, 370))
-            else:
-                for oid, r in self.note_chips():
-                    active = self.info is self.by_id[oid]
-                    pygame.draw.rect(surf, (195, 172, 134) if active else (208, 188, 152),
-                                     r, border_radius=5)
-                    pygame.draw.rect(surf, (120, 78, 42) if active else (155, 130, 95),
-                                     r, 2 if active else 1, border_radius=5)
-                    s = fs.render(self.by_id[oid]["name"], True, INK)
-                    surf.blit(s, s.get_rect(center=r.center))
-
-                if self.info and self.info.get("note"):
-                    surf.blit(f.render(self.info["name"], True, (105, 58, 28)), (918, 364))
-                    for i, line in enumerate(wrap(self.info["note"], fs, 210)[:7]):
-                        surf.blit(fs.render(line, True, INK), (918, 398 + i * 24))
-
-
-# ---------------------------------------------------------------------------
-# 퍼즐 2 : 귀빈실 1호
+# 영주의 집무실 밀서함 퍼즐 장면
 #   explore(밀서함 열기) -> read(수상한 밀서 지목) -> search(추리 후 수색)
 #   -> unlock(열쇠로 가방 열기) -> clear / fail
 # ---------------------------------------------------------------------------
 class GuestRoomScene(RoomScene):
     TAGS = {
-        "explore": ("1단계: 방 조사", GOLD),
+        "explore": ("1단계: 집무실 조사", GOLD),
         "read": ("2단계: 밀서 읽기", GOLD),
         "search": ("3단계: 추리·수색", GOLD),
         "unlock": ("4단계: 가방 열기", GOLD),
@@ -640,11 +521,11 @@ class GuestRoomScene(RoomScene):
         "fail": ("실패", RED),
     }
 
-    def __init__(self, data, fonts):
+    def __init__(self, data, fonts, standalone: bool = True, mouse_offset: tuple[int, int] = (0, 0)):
         self.page_btns = [Button((640 + i * 131, 188, 124, 30), f"밀서 {i + 1}")
                           for i in range(len(data["letters"]))]
         self.accuse_btn = Button((692, 566, 200, 30), "이 밀서가 수상하다", GREEN)
-        super().__init__(data, fonts)
+        super().__init__(data, fonts, standalone=standalone, mouse_offset=mouse_offset)
 
     def reset(self):
         super().reset()
@@ -653,6 +534,13 @@ class GuestRoomScene(RoomScene):
         self.searches = 0
         self.searched = set()
         self.crossed = set()     # 추리 메모 X 표시
+
+    def open_letterbox_directly(self):
+        """밀서함을 직접 조사해 퍼즐에 진입했을 때 바로 밀서 읽기 단계로 시작."""
+        if self.phase == "explore":
+            self.info = self.by_id.get("letterbox")
+            self.phase = "read"
+            self.say("밀서함을 열었다. 밀서를 넘겨 보며 수상한 한 장을 찾으세요.", GOLD)
 
     def phase_tag(self):
         return self.TAGS[self.phase]
@@ -693,7 +581,7 @@ class GuestRoomScene(RoomScene):
             self.phase = "search"
             self.say("가장자리의 깨알 같은 글씨는 헨리가 남긴 추리 퍼즐이다! 열쇠를 숨긴 곳을 클릭해 수색하세요.", GOLD)
         else:
-            self.say(f"[{letter['title']}] 날짜와 받는 사람이 분명한 평범한 서신이다.", RED)
+            self.say(f"[{letter['title']}] 날짜와 기록이 분명한 서신이다. 다시 살펴보자.", RED)
 
     def on_object(self, obj):
         self.info = obj
@@ -792,16 +680,151 @@ class GuestRoomScene(RoomScene):
 
 
 # ---------------------------------------------------------------------------
-# 실행
+# 본편 게임(MainStory_game.py / midgame_investigation) 연동 어댑터
+#   - PuzzleSceneProtocol(start, handle_event, update, draw) 완벽 준수
+#   - 밀서함 단서 조사 시 열리고, 클리어 후 [숨겨진 방의 열쇠] & [잠긴 가방/밀서함] 반환
+# ---------------------------------------------------------------------------
+class GuestRoomPuzzleScene:
+    """
+    MainStory_game.py의 PuzzleSceneProtocol에 맞춰 영주의 집무실 밀서함/가방 퍼즐을 실행하는 씬.
+    """
+
+    def __init__(
+        self,
+        font: pygame.font.Font | None = None,
+        reward_clue_id: str = "locked_bag_secret_box",
+        unlock_door_id: str | None = "door_office_a_to_office_b",
+        start_at_letterbox: bool = True,
+    ) -> None:
+        self.default_reward_clue_id = reward_clue_id
+        self.default_unlock_door_id = unlock_door_id
+        self.start_at_letterbox = start_at_letterbox
+
+        self.active: bool = False
+        self.cleared: bool = False
+        self.trigger: PuzzleTrigger | None = None
+        self.owned_clues: set[str] = set()
+
+        self._fonts = (
+            font or load_font(20),
+            load_font(17),
+            load_font(28),
+        )
+        self._scene: GuestRoomScene | None = None
+        self._canvas = pygame.Surface((WIDTH, HEIGHT))
+        self._offset: tuple[int, int] = (20, 0)  # 1280x720 기준 좌우 20px 여백 중앙 정렬
+
+    def _ensure_scene(self) -> GuestRoomScene:
+        if self._scene is None:
+            self._scene = GuestRoomScene(
+                GUEST_ROOM,
+                self._fonts,
+                standalone=False,
+                mouse_offset=self._offset,
+            )
+        return self._scene
+
+    def start(self, trigger: PuzzleTrigger | None = None, owned_clues: set[str] | None = None) -> None:
+        self.trigger = trigger
+        self.owned_clues = set(owned_clues) if owned_clues else set()
+        scene = self._ensure_scene()
+        if not self.cleared:
+            scene.reset()
+            if self.start_at_letterbox:
+                scene.open_letterbox_directly()
+        self.active = True
+
+    def close(self) -> None:
+        self.active = False
+
+    def _build_result(self, cleared: bool) -> PuzzleResult:
+        pid = self.trigger.puzzle_id if self.trigger is not None else "office_letterbox_bag"
+        reward_clue = (
+            self.trigger.reward_clue_id
+            if (self.trigger is not None and self.trigger.reward_clue_id)
+            else self.default_reward_clue_id
+        )
+        unlock_door = (
+            self.trigger.unlocks_door_id
+            if (self.trigger is not None and self.trigger.unlocks_door_id)
+            else self.default_unlock_door_id
+        )
+        return PuzzleResult(
+            puzzle_id=pid,
+            cleared=cleared,
+            unlocked_clues=[reward_clue] if (cleared and reward_clue) else [],
+            unlocked_doors=[unlock_door] if (cleared and unlock_door) else [],
+            note="숨겨진 방의 열쇠 및 잠긴 가방/밀서함 단서 획득" if cleared else "",
+        )
+
+    def handle_event(self, event: pygame.event.Event) -> PuzzleResult | None:
+        if not self.active:
+            return None
+        scene = self._ensure_scene()
+
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_ESCAPE:
+                self.close()
+                return self._build_result(cleared=self.cleared)
+            if scene.done and event.key in (pygame.K_SPACE, pygame.K_RETURN, pygame.K_e):
+                self.cleared = True
+                self.close()
+                return self._build_result(cleared=True)
+            scene.handle_key(event.key)
+            if not scene.done:
+                self.cleared = False
+
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            local_pos = (event.pos[0] - self._offset[0], event.pos[1] - self._offset[1])
+            if scene.close_overlay_btn.hit(local_pos):
+                self.close()
+                return self._build_result(cleared=self.cleared)
+            if scene.done and not scene.retry_btn.hit(local_pos):
+                self.cleared = True
+                self.close()
+                return self._build_result(cleared=True)
+            scene.handle_click(event.pos)
+            if scene.done:
+                self.cleared = True
+            else:
+                self.cleared = False
+
+        return None
+
+    def update(self, dt: float) -> None:
+        pass
+
+    def draw(self, screen: pygame.Surface) -> None:
+        if not self.active:
+            return
+        sw, sh = screen.get_size()
+        ox = max(0, (sw - WIDTH) // 2)
+        oy = max(0, (sh - HEIGHT) // 2)
+        self._offset = (ox, oy)
+
+        scene = self._ensure_scene()
+        scene.mouse_offset = self._offset
+
+        shade = pygame.Surface((sw, sh), pygame.SRCALPHA)
+        shade.fill((0, 0, 0, 190))
+        screen.blit(shade, (0, 0))
+
+        t = pygame.time.get_ticks() / 1000.0
+        self._canvas.fill(BG)
+        scene.draw(self._canvas, t)
+        screen.blit(self._canvas, (ox, oy))
+
+
+# ---------------------------------------------------------------------------
+# 단독 실행 테스트 (영주의 집무실 밀서함 퍼즐)
 # ---------------------------------------------------------------------------
 def main():
     pygame.init()
     screen = pygame.display.set_mode((WIDTH, HEIGHT))
-    pygame.display.set_caption("헨리 마크로프트 사건 - 방 조사 퍼즐")
+    pygame.display.set_caption("헨리 마크로프트 사건 - 영주의 집무실 밀서함 퍼즐")
     clock = pygame.time.Clock()
     fonts = (load_font(20), load_font(17), load_font(28))
-    scenes = [OfficeScene(OFFICE, fonts), GuestRoomScene(GUEST_ROOM, fonts)]
-    current = 1  # 귀빈실 1호 기본 표시 (1/2 키로 전환)
+    scene = GuestRoomScene(GUEST_ROOM, fonts, standalone=True)
 
     while True:
         t = pygame.time.get_ticks() / 1000
@@ -813,15 +836,12 @@ def main():
                 if event.key == pygame.K_ESCAPE:
                     pygame.quit()
                     sys.exit()
-                if event.key in (pygame.K_1, pygame.K_2):
-                    current = event.key - pygame.K_1
-                else:
-                    scenes[current].handle_key(event.key)
+                scene.handle_key(event.key)
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                scenes[current].handle_click(event.pos)
+                scene.handle_click(event.pos)
 
         screen.fill(BG)
-        scenes[current].draw(screen, t)
+        scene.draw(screen, t)
         pygame.display.flip()
         clock.tick(FPS)
 

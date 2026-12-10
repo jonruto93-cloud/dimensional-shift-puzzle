@@ -29,16 +29,35 @@ from castle_map_data import (
     apply_office_a_opened,
     create_castle_rooms,
     create_window_snow,
+    get_room_floor_y,
     load_character_animator,
     load_clue_image,
     load_scroll_ui_assets,
     spawn_at,
 )
 from bgm import DEFAULT_VOLUME, MusicPlayer
+from early_clues_flow import (
+    LORD_NPC_ID,
+    OFFICE_GUARD_NPC_ID,
+    EarlyClueFlowController,
+    build_morant_mercer_dialogue,
+    draw_clue_beacon,
+    draw_dialogue_box,
+    draw_investigation_notebook,
+    draw_ledger_puzzle_modal,
+    ensure_mercer_npc,
+    ensure_office_guard_npc,
+    strip_secret_study_doors,
+)
 from snow_prologue import SnowPrologueScene
 from deduction_link_puzzle import DeductionLinkPuzzleScene
+from scenes.henry_death import HenryDeathScene
 from scenes.prologue_scene import PrologueConfig, PrologueScene
-from scenes.servant_gate_guide import ServantGuideConfig, ServantGuideScene
+from scenes.banquet_escort import BanquetEscortScene
+from scenes.mercer_audience import MercerAudienceScene, PHILIP_AUDIENCE_X
+from scenes.midgame_office_transition import MidgameOfficeTransitionScene
+from midgame_investigation import MidgameInvestigationController
+from ui.dialogue import DEFAULT_CHARS_PER_SEC, TypewriterState, UITheme, draw_speech_box, wrap_text
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -50,17 +69,15 @@ class GameSettings:
     music_volume: float = DEFAULT_VOLUME
 
 
-# 프롤로그 재생 순서. 맨 앞부터 차례대로 진행된다.
-#   "prologue"      : 게임 시작 직후 프롤로그(의뢰 장면)       (scenes/prologue_scene.py)
-#   "servant_guide" : 의뢰 후 하인이 앞서 걸으며 성 정문 안내  (scenes/servant_gate_guide.py)
-#   "snow_prologue" : 설산 → 설원 → 성벽 도착                (snow_prologue.py)
-PROLOGUE_CHAIN: tuple[str, ...] = ("prologue", "servant_guide", "snow_prologue")
+PROLOGUE_CHAIN: tuple[str, ...] = ("henry_death", "prologue", "snow_prologue")
 
 
 def _next_prologue_scene(current: str) -> str:
-    """프롤로그 체인에서 다음 장면. 체인이 끝났으면 본편 탐색으로."""
+    """프롤로그 체인에서 다음 장면."""
+    if current not in PROLOGUE_CHAIN:
+        return "escort"
     idx = PROLOGUE_CHAIN.index(current)
-    return PROLOGUE_CHAIN[idx + 1] if idx + 1 < len(PROLOGUE_CHAIN) else "exploration"
+    return PROLOGUE_CHAIN[idx + 1] if idx + 1 < len(PROLOGUE_CHAIN) else "escort"
 
 
 def apply_display_mode(fullscreen: bool) -> pygame.Surface:
@@ -80,18 +97,8 @@ class PuzzleSceneProtocol(Protocol):
 
 
 # ==============================================================================
-# [UI 및 사운드 영역]
+# [사운드 훅]
 # ==============================================================================
-@dataclass
-class UITheme:
-    prop_bubble_bg: tuple[int, int, int] = (20, 22, 28)
-    prop_bubble_border: tuple[int, int, int] = (220, 230, 245)
-    player_bubble_bg: tuple[int, int, int] = (28, 24, 38)
-    player_bubble_border: tuple[int, int, int] = (255, 220, 120)
-    text_color: tuple[int, int, int] = (245, 245, 250)
-    hud_text_color: tuple[int, int, int] = (235, 240, 250)
-
-
 class SoundHooks:
     def on_door_enter(self) -> None:
         pass
@@ -109,130 +116,93 @@ class SoundHooks:
         pass
 
 
-def wrap_text(text: str, font: pygame.font.Font, max_width: int) -> list[str]:
-    """한글을 포함한 긴 문장을 글자 단위로 줄바꿈한다."""
-
-    lines: list[str] = []
-    current_line = ""
-
-    for char in text:
-        test_line = current_line + char
-
-        if font.size(test_line)[0] <= max_width:
-            current_line = test_line
-        else:
-            if current_line:
-                lines.append(current_line)
-            current_line = char
-
-    if current_line:
-        lines.append(current_line)
-
-    return lines
-
-
-def draw_speech_box(
-    screen: pygame.Surface,
-    font: pygame.font.Font,
-    message: str,
-    anchor_rect: pygame.Rect,
-    bg_color: tuple[int, int, int],
-    border_color: tuple[int, int, int],
-    text_color: tuple[int, int, int] = (245, 245, 250),
-    speaker: str = "",
-    max_width: int = 520,
-) -> None:
-    """대상 위쪽에 말풍선을 그리고 공간이 부족하면 아래쪽에 배치한다."""
-
-    padding_x = 20
-    padding_y = 15
-    name_height = 26 if speaker else 0
-
-    text_lines = wrap_text(message, font, max_width) or [""]
-
-    line_height = font.get_linesize()
-    text_height = line_height * len(text_lines)
-
-    box_w = max(
-        180,
-        max(font.size(line)[0] for line in text_lines) + padding_x * 2,
-    )
-
-    box_h = text_height + padding_y * 2 + name_height
-
-    box_w = min(box_w, WIDTH - 32)
-
-    box_x = anchor_rect.centerx - box_w // 2
-    box_x = max(16, min(WIDTH - box_w - 16, box_x))
-
-    # 상단 HUD(76px)와 겹치지 않도록 여유 공간 확보
-    min_top_y = 84
-    box_y = anchor_rect.top - box_h - 20
-
-    tail_direction = "up"
-
-    if box_y < min_top_y:
-        box_y = anchor_rect.bottom + 20
-        tail_direction = "down"
-
-    box_y = max(min_top_y, min(HEIGHT - box_h - 16, box_y))
-
-    box_rect = pygame.Rect(box_x, box_y, box_w, box_h)
-
-    # 말풍선 배경과 테두리
-    pygame.draw.rect(
-        screen, bg_color, box_rect, border_radius=8
-    )
-    pygame.draw.rect(
-        screen, border_color, box_rect, 2, border_radius=8
-    )
-
-    # 말풍선 꼬리
-    center_x = max(
-        box_x + 18,
-        min(box_x + box_w - 18, anchor_rect.centerx),
-    )
-
-    if tail_direction == "up":
-        tip_y = max(box_rect.bottom + 4, anchor_rect.top - 5)
-        points = [
-            (center_x - 9, box_rect.bottom - 1),
-            (center_x + 9, box_rect.bottom - 1),
-            (anchor_rect.centerx, tip_y),
-        ]
-    else:
-        tip_y = min(box_rect.top - 4, anchor_rect.bottom + 5)
-        points = [
-            (center_x - 9, box_rect.top + 1),
-            (center_x + 9, box_rect.top + 1),
-            (anchor_rect.centerx, tip_y),
-        ]
-
-    pygame.draw.polygon(screen, bg_color, points)
-    pygame.draw.polygon(screen, border_color, points, 2)
-
-    # 이름표
-    text_y = box_y + padding_y
-
-    if speaker:
-        name_surface = font.render(
-            speaker, True, text_color
-        )
-        screen.blit(name_surface, (box_x + padding_x, text_y))
-        text_y += name_height
-
-    # 대사 출력
-    for line in text_lines:
-        text_surface = font.render(line, True, text_color)
-        screen.blit(text_surface, (box_x + padding_x, text_y))
-        text_y += line_height
-
-
 def get_character_head_anchor(player_rect: pygame.Rect, sprite: pygame.Surface) -> pygame.Rect:
     bbox = sprite.get_bounding_rect()
     if bbox.width > 0 and bbox.height > 0:
         return pygame.Rect(player_rect.x + bbox.x, player_rect.y + bbox.y, bbox.width, bbox.height)
     return player_rect
+
+
+# ==============================================================================
+# [암전 전환 컨트롤러] - 영주 접견 종료 -> 탐색 전환용 페이드 인/아웃
+# ==============================================================================
+class SceneFadeTransition:
+    def __init__(
+        self,
+        fade_out_duration: float = 0.45,
+        hold_duration: float = 0.22,
+        fade_in_duration: float = 0.45,
+    ) -> None:
+        self.fade_out_duration = max(0.05, fade_out_duration)
+        self.hold_duration = max(0.0, hold_duration)
+        self.fade_in_duration = max(0.05, fade_in_duration)
+
+        self.active: bool = False
+        self.phase: str = "idle"  # "idle" | "fade_out" | "hold" | "fade_in"
+        self.alpha: int = 0
+        self._timer: float = 0.0
+        self._on_midway: Callable[[], None] | None = None
+        self._midway_called: bool = False
+        self._overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+
+    def start(self, on_midway: Callable[[], None]) -> None:
+        self.active = True
+        self.phase = "fade_out"
+        self.alpha = 0
+        self._timer = 0.0
+        self._on_midway = on_midway
+        self._midway_called = False
+
+    def reset(self) -> None:
+        self.active = False
+        self.phase = "idle"
+        self.alpha = 0
+        self._timer = 0.0
+        self._on_midway = None
+        self._midway_called = False
+
+    def update(self, dt: float) -> bool:
+        """전환이 완전히 끝나면 True를 반환한다."""
+        if not self.active:
+            return False
+
+        dt = min(dt, 0.05)
+        self._timer += dt
+
+        if self.phase == "fade_out":
+            ratio = min(1.0, self._timer / self.fade_out_duration)
+            self.alpha = int(255 * ratio)
+            if ratio >= 1.0:
+                self.alpha = 255
+                self.phase = "hold"
+                self._timer = 0.0
+                if not self._midway_called and self._on_midway is not None:
+                    self._midway_called = True
+                    self._on_midway()
+            return False
+
+        if self.phase == "hold":
+            self.alpha = 255
+            if self._timer >= self.hold_duration:
+                self.phase = "fade_in"
+                self._timer = 0.0
+            return False
+
+        if self.phase == "fade_in":
+            ratio = min(1.0, self._timer / self.fade_in_duration)
+            self.alpha = int(255 * (1.0 - ratio))
+            if ratio >= 1.0:
+                self.reset()
+                return True
+            return False
+
+        return False
+
+    def draw(self, screen: pygame.Surface) -> None:
+        if not self.active or self.alpha <= 0:
+            return
+        self._overlay.fill((0, 0, 0, self.alpha))
+        screen.blit(self._overlay, (0, 0))
 
 
 # ==============================================================================
@@ -360,7 +330,7 @@ class TitleMenuScene:
 
         pygame.draw.line(screen, (110, 95, 62), (240, 215), (WIDTH - 240, 215), 2)
         sub_surf = self.font.render("PYGAME 2D 추리 어드벤처", True, (185, 175, 150))
-        title_surf = self.title_font.render("폭설로 고립된 성채의 진실", True, (245, 235, 205))
+        title_surf = self.title_font.render("Re:trace -하얀 성의 가면극-", True, (245, 235, 205))
         screen.blit(sub_surf, (WIDTH // 2 - sub_surf.get_width() // 2, 110))
         screen.blit(title_surf, (WIDTH // 2 - title_surf.get_width() // 2, 150))
 
@@ -395,10 +365,10 @@ class TitleMenuScene:
 
 
 # ==============================================================================
-# [성채 탐색 씬 - 횡스크롤 카메라, 통로 이동, 단서 조사, 잠긴 문, 퍼즐 연동]
+# [성채 탐색 씬 - 초반 단서 플로우 / 하인 / 소문 장부 퍼즐 / 영주 대화 / 암전 전환]
 # ==============================================================================
 class CastleExplorationScene:
-    """성채 맵 탐색 씬 - 횡스크롤 카메라, 좌우 통로 이동, 단서 조사, 잠긴 문 해금"""
+    """성채 맵 탐색 씬 - early_clues_flow와 연동된 조사·추론·집무실·영주 대화 플로우"""
 
     def __init__(
         self,
@@ -409,26 +379,33 @@ class CastleExplorationScene:
         theme: UITheme,
         sound: SoundHooks,
         settings: GameSettings,
+        early_flow: EarlyClueFlowController | None = None,
         start_room_id: str = "lobby_a",
         start_x: float = 200.0,
     ):
         self.rooms = rooms
+        strip_secret_study_doors(self.rooms)
+        ensure_office_guard_npc(self.rooms)
+        ensure_mercer_npc(self.rooms)
+
         self.animator = animator
         self.font = font
         self.title_font = title_font
         self.theme = theme
         self.sound = sound
         self.settings = settings
+        self.early_flow = early_flow if early_flow is not None else EarlyClueFlowController()
 
         self.current_room_id = start_room_id
         self.draw_w, self.draw_h = self.animator.get_current_frame().get_size()
         self.x = start_x
-        self.y = float(self.current_room.floor_y - self.draw_h)
+        self.y = float(get_room_floor_y(self.current_room, self.x, self.draw_w) - self.draw_h)
         self.camera_x = 0.0
         self._update_camera(snap=True)
 
         self.active_prop: PropData | None = None
         self.dialogue_index: int | None = None
+        self.typewriter = TypewriterState(chars_per_sec=DEFAULT_CHARS_PER_SEC)
         self.collected_clues: set[str] = set()
         self.status_banner: str = ""
         self.unlocked_rooms: set[str] = set()
@@ -441,17 +418,21 @@ class CastleExplorationScene:
         self.paused_settings_open: bool = False
         self.settings_screen = SettingsScreen(font, title_font, settings)
 
-        # 창문 눈 파티클 레이어 (방마다 하나씩 만들어 두고 재사용)
         self._snow_layers: dict[str, WindowSnow | None] = {}
-        # 단서함 상세 그림은 처음 펼쳐볼 때 한 번만 불러와서 재사용한다.
         self._clue_images: dict[str, pygame.Surface | None] = {}
+        self._saved_npc_facings: dict[tuple[str, str], str] = {}
 
     @property
     def current_room(self) -> CastleRoomData:
-        return self.rooms[self.current_room_id]
+        r = self.rooms[self.current_room_id]
+        r.doors = [d for d in r.doors if not _is_secret_door(d)]
+        return r
+
+    def start_free_investigation_monologue(self) -> None:
+        self.animator.set_state("idle", "right")
+        self.early_flow.start_free_investigation()
 
     def _window_snow(self) -> WindowSnow | None:
-        """현재 방의 창문 눈 레이어를 가져온다(없으면 만들어 캐시)."""
         rid = self.current_room_id
         if rid not in self._snow_layers:
             self._snow_layers[rid] = create_window_snow(self.current_room)
@@ -474,7 +455,9 @@ class CastleExplorationScene:
 
     def _find_nearby_door(self, player_rect: pygame.Rect) -> DoorData | None:
         for door in self.current_room.doors:
-            if player_rect.colliderect(door.rect):
+            if _is_secret_door(door):
+                continue
+            if player_rect.colliderect(door.rect.inflate(24, 12)):
                 return door
         return None
 
@@ -484,9 +467,79 @@ class CastleExplorationScene:
                 return prop
         return None
 
+    def _find_nearby_office_guard(self):
+        for npc in self.current_room.npcs:
+            if npc.npc_id == OFFICE_GUARD_NPC_ID and npc.visible:
+                if abs((self.x + self.draw_w * 0.5) - (npc.x + 64.0)) <= 130.0:
+                    return npc
+        return None
+
+    def _restore_npc_facings(self) -> None:
+        if not self._saved_npc_facings:
+            return
+        for (r_id, n_id), orig_f in self._saved_npc_facings.items():
+            target_r = self.rooms.get(r_id)
+            if target_r is None:
+                continue
+            for npc in target_r.npcs:
+                if npc.npc_id == n_id:
+                    npc.facing = orig_f
+                    if npc.animator is not None:
+                        npc.animator.set_state(npc.anim_state, orig_f)
+        self._saved_npc_facings.clear()
+
+    def _apply_face_to_face(self, speaker: str) -> None:
+        if speaker == "필립":
+            return
+        visible_npcs = [n for n in self.current_room.npcs if n.visible]
+        target = next((n for n in visible_npcs if n.name == speaker), None)
+        if target is None and visible_npcs:
+            target = min(visible_npcs, key=lambda n: abs((n.x + 64.0) - (self.x + self.draw_w * 0.5)))
+        if target is None:
+            return
+        key = (self.current_room_id, target.npc_id)
+        if key not in self._saved_npc_facings:
+            self._saved_npc_facings[key] = target.facing
+        p_cx = self.x + self.draw_w * 0.5
+        n_cx = target.x + 64.0
+        if p_cx <= n_cx:
+            target.facing = "left"
+            self.animator.set_state("idle", "right")
+        else:
+            target.facing = "right"
+            self.animator.set_state("idle", "left")
+        if target.animator is not None:
+            target.animator.set_state(target.anim_state, target.facing)
+
     def _reset_dialogue(self) -> None:
         self.active_prop = None
         self.dialogue_index = None
+        self.typewriter.reset()
+
+    def _set_dialogue_line(self, index: int) -> None:
+        if self.active_prop is None or not (0 <= index < len(self.active_prop.lines)):
+            self._reset_dialogue()
+            return
+        self.dialogue_index = index
+        self.typewriter.set_text(self.active_prop.lines[index].text, reveal_first_char=True)
+
+    def _advance_active_dialogue(self) -> PuzzleTrigger | None:
+        if self.dialogue_index is None or self.active_prop is None:
+            return None
+        if not self.typewriter.is_done:
+            self.typewriter.finish_now()
+            return None
+        if self.dialogue_index + 1 < len(self.active_prop.lines):
+            self._set_dialogue_line(self.dialogue_index + 1)
+            self.sound.on_dialogue_next()
+            return None
+
+        trigger = self.active_prop.puzzle_trigger
+        self._reset_dialogue()
+        if trigger is not None:
+            self.sound.on_puzzle_enter(trigger.puzzle_id)
+            return trigger
+        return None
 
     def _register_clue(self, clue_id: str, found_at: str = "") -> bool:
         if not clue_id or clue_id in self.collected_clues:
@@ -534,7 +587,6 @@ class CastleExplorationScene:
             for did in getattr(result, "unlocked_doors", []):
                 self._unlock_door(did)
 
-            # 비밀 서재 봉인이 풀리면 집무실 배경을 '책장 뒤 통로가 열린' 그림으로 교체
             secret = next(
                 (d for r in self.rooms.values() for d in r.doors if d.door_id == "door_office_a_to_office_b"),
                 None,
@@ -579,7 +631,6 @@ class CastleExplorationScene:
 
         target_room = self.rooms.get(target)
         if target_room is not None:
-            # 문으로 들어왔던 방으로 되돌아 나갈 때는 화면 끝이 아니라 그 문 앞에 세운다.
             back_door = next(
                 (d for d in target_room.doors if d.target_room_id == room.room_id), None
             )
@@ -590,10 +641,11 @@ class CastleExplorationScene:
             else:
                 self.x = 40.0
             self.current_room_id = target
-            self.y = float(target_room.floor_y - self.draw_h)
+            self.y = float(get_room_floor_y(target_room, self.x, self.draw_w) - self.draw_h)
             self._update_camera(snap=True)
             self.animator.set_state("idle")
             self._reset_dialogue()
+            self._restore_npc_facings()
             self.sound.on_door_enter()
 
         return None
@@ -609,27 +661,64 @@ class CastleExplorationScene:
                 self.paused_settings_open = False
             return None
 
+        if self.early_flow.is_transitioning_to_black:
+            return None
+
+        if self.early_flow.is_puzzle_open:
+            result = self.early_flow.handle_puzzle_event(event, current_px=self.x)
+            if result is not None and result.cleared:
+                for cid in result.unlocked_clues:
+                    self._register_clue(cid, found_at=self.current_room.name)
+                self.status_banner = "단서 조합 완료! [악덕 귀족 소문 장부]를 획득했습니다."
+            return None
+
         if event.type != pygame.KEYDOWN:
             return None
 
-        if event.key == pygame.K_i and self.dialogue_index is None:
-            self.inventory_open = not self.inventory_open
+        if self.early_flow.is_speaking:
+            if event.key in (pygame.K_e, pygame.K_SPACE, pygame.K_RETURN):
+                still = self.early_flow.advance_dialogue()
+                if not still:
+                    self._restore_npc_facings()
+                    self.early_flow.on_dialogue_finished(current_px=self.x)
+                    if self.early_flow.office_unlocked_by_guard and not self.early_flow.guard_gone:
+                        self.early_flow.guard_exiting = True
+                    if (
+                        self.early_flow.mercer_arrived
+                        and not self.early_flow.mercer_dialogue_done
+                        and not self.early_flow.is_speaking
+                    ):
+                        self.early_flow.start_dialogue(build_morant_mercer_dialogue())
+                self.sound.on_dialogue_next()
             return None
 
-        if self.inventory_open:
+        if event.key == pygame.K_i and self.dialogue_index is None:
+            self.early_flow.notebook.toggle()
+            self.inventory_open = self.early_flow.notebook.is_open
+            return None
+
+        if self.early_flow.notebook.is_open or self.inventory_open:
             if event.key == pygame.K_ESCAPE:
+                self.early_flow.notebook.is_open = False
                 self.inventory_open = False
-            elif event.key in (pygame.K_UP, pygame.K_w) and self.clue_order:
-                self.selected_clue_idx = (self.selected_clue_idx - 1) % len(self.clue_order)
-            elif event.key in (pygame.K_DOWN, pygame.K_s) and self.clue_order:
-                self.selected_clue_idx = (self.selected_clue_idx + 1) % len(self.clue_order)
+            elif event.key in (pygame.K_UP, pygame.K_w):
+                self.early_flow.notebook.move_selection(-1)
+            elif event.key in (pygame.K_DOWN, pygame.K_s):
+                self.early_flow.notebook.move_selection(1)
             return None
 
         player_rect = self._player_rect()
         near_door = self._find_nearby_door(player_rect)
         near_prop = self._find_nearby_prop(player_rect)
+        near_clue = self.early_flow.find_nearby_clue(self.current_room_id, self.x, self.draw_w)
+        near_guard = self._find_nearby_office_guard()
 
         if event.key in (pygame.K_UP, pygame.K_w) and near_door is not None and self.dialogue_index is None:
+            if self.current_room_id == "hall_e1" and near_door.target_room_id == "office_a":
+                if not self.early_flow.has_all_prereqs() or not self.early_flow.guard_gone:
+                    self.early_flow.talk_to_office_guard(block_only=True)
+                    return None
+
             if near_door.locked:
                 if near_door.puzzle_trigger is not None:
                     self.animator.set_state("idle")
@@ -643,17 +732,34 @@ class CastleExplorationScene:
             if target_room is not None:
                 self.current_room_id = near_door.target_room_id
                 self.x = max(0.0, min(float(target_room.world_w - self.draw_w), near_door.spawn_x))
-                self.y = float(target_room.floor_y - self.draw_h)
+                self.y = float(get_room_floor_y(target_room, self.x, self.draw_w) - self.draw_h)
                 self._update_camera(snap=True)
                 self.animator.set_state("idle")
                 self._reset_dialogue()
+                self._restore_npc_facings()
                 self.sound.on_door_enter()
             return None
 
+        if self.dialogue_index is not None and event.key in (pygame.K_SPACE, pygame.K_RETURN):
+            return self._advance_active_dialogue()
+
         if event.key == pygame.K_e:
+            if near_clue is not None:
+                collected, msg = self.early_flow.try_collect_clue(near_clue.clue_id, current_px=self.x)
+                if collected:
+                    self._register_clue(near_clue.clue_id, found_at=self.current_room.name)
+                    self.sound.on_interact_start()
+                self.status_banner = msg
+                return None
+
+            if near_guard is not None:
+                self.early_flow.talk_to_office_guard(block_only=False)
+                self.sound.on_interact_start()
+                return None
+
             if self.dialogue_index is None and near_prop is not None:
                 self.active_prop = near_prop
-                self.dialogue_index = 0
+                self._set_dialogue_line(0)
                 self.sound.on_interact_start()
 
                 if near_prop.clue_id and self._register_clue(near_prop.clue_id, found_at=self.current_room.name):
@@ -662,17 +768,7 @@ class CastleExplorationScene:
                 return None
 
             if self.dialogue_index is not None and self.active_prop is not None:
-                if self.dialogue_index + 1 < len(self.active_prop.lines):
-                    self.dialogue_index += 1
-                    self.sound.on_dialogue_next()
-                    return None
-
-                trigger = self.active_prop.puzzle_trigger
-                self._reset_dialogue()
-                if trigger is not None:
-                    self.sound.on_puzzle_enter(trigger.puzzle_id)
-                    return trigger
-                return None
+                return self._advance_active_dialogue()
 
             if near_door is not None and near_door.locked:
                 self.status_banner = near_door.locked_label or "잠긴 문입니다. [W / ↑]로 해제 시도"
@@ -692,19 +788,81 @@ class CastleExplorationScene:
         if self.paused_settings_open:
             return
 
+        self.early_flow.update(dt)
+
         snow = self._window_snow()
         if snow is not None:
             snow.update(dt)
 
-        if self.inventory_open:
+        hall_e1 = self.rooms.get("hall_e1")
+        if hall_e1 is not None and self.early_flow.guard_exiting and not self.early_flow.guard_gone:
+            guard_npc = next((n for n in hall_e1.npcs if n.npc_id == OFFICE_GUARD_NPC_ID), None)
+            if guard_npc is not None:
+                guard_npc.facing = "right"
+                guard_npc.anim_state = "walk"
+                if guard_npc.animator is not None:
+                    guard_npc.animator.set_state("walk", "right")
+                guard_npc.x += MOVE_SPEED * 0.9 * dt
+                if guard_npc.x > WIDTH + 80.0:
+                    guard_npc.visible = False
+                    guard_npc.anim_state = "idle"
+                    self.early_flow.guard_exiting = False
+                    self.early_flow.guard_gone = True
+                    self.status_banner = "남자 하인이 자리를 비웠습니다. 집무실로 들어가세요!"
+
+        office_a = self.rooms.get("office_a")
+        if office_a is not None:
+            mercer_npc = next((n for n in office_a.npcs if n.npc_id == LORD_NPC_ID), None)
+            if self.early_flow.mercer_entering and mercer_npc is not None:
+                mercer_npc.visible = True
+                mercer_npc.facing = "right"
+                mercer_npc.anim_state = "walk"
+                if mercer_npc.animator is not None:
+                    mercer_npc.animator.set_state("walk", "right")
+                target_mercer_x = 260.0
+                if mercer_npc.x < target_mercer_x:
+                    mercer_npc.x = min(target_mercer_x, mercer_npc.x + MOVE_SPEED * 0.85 * dt)
+                else:
+                    mercer_npc.anim_state = "idle"
+                    if mercer_npc.animator is not None:
+                        mercer_npc.animator.set_state("idle", "right")
+                    self.early_flow.mercer_entering = False
+                    self.early_flow.mercer_arrived = True
+                    if self.current_room_id == "office_a" and not self.early_flow.is_speaking:
+                        self.early_flow.start_dialogue(build_morant_mercer_dialogue())
+
+        for npc in self.current_room.npcs:
+            if npc.visible and npc.animator is not None:
+                npc.animator.set_state(npc.anim_state, npc.facing)
+                npc.animator.update(dt)
+
+        if self.early_flow.notebook.is_open or self.inventory_open:
             self.animator.set_state("idle")
             self.animator.update(dt)
             return
+
+        if self.early_flow.is_speaking:
+            step = self.early_flow.current_step()
+            if step is not None:
+                self._apply_face_to_face(step.speaker)
+            self.animator.set_state("idle")
+            self.animator.update(dt)
+            return
+
+        if self.early_flow.is_puzzle_open or self.early_flow.mercer_entering or self.early_flow.is_transitioning_to_black:
+            self.animator.set_state("idle")
+            self.animator.update(dt)
+            return
+
+        self._restore_npc_facings()
 
         player_rect = self._player_rect()
         near_prop = self._find_nearby_prop(player_rect)
         if self.dialogue_index is not None and (self.active_prop is None or near_prop is not self.active_prop):
             self._reset_dialogue()
+
+        if self.dialogue_index is not None:
+            self.typewriter.update(dt)
 
         keys = pygame.key.get_pressed()
         move_x = 0.0
@@ -737,16 +895,20 @@ class CastleExplorationScene:
 
         room = self.current_room
         self.x = max(0.0, min(float(room.world_w - self.draw_w), self.x))
-        self.y = float(room.floor_y - self.draw_h)
+        self.y = float(get_room_floor_y(room, self.x, self.draw_w) - self.draw_h)
         self._update_camera(snap=False)
         self.animator.update(dt)
+
+        self.early_flow.notify_player_moved(self.x)
 
     def draw(self, screen: pygame.Surface) -> None:
         room = self.current_room
         cam_x = int(self.camera_x)
+        t_sec = pygame.time.get_ticks() / 1000.0
         player_rect = self._player_rect()
         near_door = self._find_nearby_door(player_rect)
         near_prop = self._find_nearby_prop(player_rect)
+        near_clue = self.early_flow.find_nearby_clue(self.current_room_id, self.x, self.draw_w)
 
         if room.bg_image is not None:
             screen.blit(room.bg_image, (-cam_x, 0))
@@ -759,6 +921,8 @@ class CastleExplorationScene:
             snow.draw(screen, cam_x, "far")
 
         for door in room.doors:
+            if _is_secret_door(door):
+                continue
             screen_door = door.rect.move(-cam_x, 0)
             if screen_door.right < -50 or screen_door.left > WIDTH + 50:
                 continue
@@ -771,7 +935,14 @@ class CastleExplorationScene:
                 pygame.draw.rect(screen, fill_color, screen_door)
                 pygame.draw.rect(screen, border_color, screen_door, 3)
 
-            if is_near and self.dialogue_index is None and not self.inventory_open and not self.paused_settings_open:
+            if (
+                is_near
+                and self.dialogue_index is None
+                and not self.early_flow.is_speaking
+                and not self.inventory_open
+                and not self.early_flow.notebook.is_open
+                and not self.paused_settings_open
+            ):
                 door_prompt = (door.locked_label or "잠긴 문") if door.locked else door.label
                 prompt_surf = self.font.render(door_prompt, True, (255, 220, 140) if door.locked else (255, 240, 140))
                 px = screen_door.centerx - prompt_surf.get_width() // 2
@@ -798,18 +969,54 @@ class CastleExplorationScene:
                 pygame.draw.rect(screen, (190, 255, 210) if is_near else (25, 110, 60), screen_prop, 3)
                 prompt_anchor = screen_prop
 
-            if is_near and self.dialogue_index is None and not self.inventory_open and not self.paused_settings_open:
+            if (
+                is_near
+                and self.dialogue_index is None
+                and not self.early_flow.is_speaking
+                and not self.inventory_open
+                and not self.early_flow.notebook.is_open
+                and not self.paused_settings_open
+            ):
                 prop_prompt = self.font.render(prop.prompt, True, (195, 255, 215))
                 px = prompt_anchor.centerx - prop_prompt.get_width() // 2
                 py = prompt_anchor.top - 30
                 screen.blit(prop_prompt, (px, py))
 
-        if room.exit_left and cam_x <= 60:
-            hint = self.font.render("← 좌측 통로로 이동", True, (200, 220, 255))
-            screen.blit(hint, (20, room.floor_y - 60))
-        if room.exit_right and cam_x >= room.world_w - WIDTH - 60:
-            hint = self.font.render("우측 통로로 이동 →", True, (200, 220, 255))
-            screen.blit(hint, (WIDTH - hint.get_width() - 20, room.floor_y - 60))
+        for clue in self.early_flow.active_clues_in_room(self.current_room_id):
+            c_floor_y = int(room.floor_y_at(clue.x))
+            is_locked = clue.requires_prereqs and not self.early_flow.can_obtain_ledger()
+            is_puzzle_ready = (
+                clue.requires_prereqs
+                and self.early_flow.can_obtain_ledger()
+                and clue.puzzle_trigger is not None
+                and not self.early_flow.ledger_puzzle.solved
+            )
+            draw_clue_beacon(
+                screen=screen,
+                small_font=self.font,
+                clue=clue,
+                screen_x=int(clue.x) - cam_x,
+                floor_y=c_floor_y,
+                time_sec=t_sec,
+                nearby=(near_clue is clue and not self.early_flow.is_speaking),
+                locked_hint=is_locked,
+                puzzle_ready=is_puzzle_ready,
+            )
+
+        if not self.early_flow.is_speaking:
+            if room.exit_left and cam_x <= 60:
+                hint = self.font.render("← 좌측 통로로 이동", True, (200, 220, 255))
+                screen.blit(hint, (20, room.floor_y - 60))
+            if room.exit_right and cam_x >= room.world_w - WIDTH - 60:
+                hint = self.font.render("우측 통로로 이동 →", True, (200, 220, 255))
+                screen.blit(hint, (WIDTH - hint.get_width() - 20, room.floor_y - 60))
+
+        for npc in room.npcs:
+            if npc.visible and npc.animator is not None:
+                n_frame = npc.animator.get_current_frame()
+                n_floor_y = room.floor_y_at(npc.x + n_frame.get_width() * 0.5)
+                n_draw_y = int(n_floor_y - n_frame.get_height())
+                screen.blit(n_frame, (int(npc.x) - cam_x, n_draw_y))
 
         current_sprite = self.animator.get_current_frame()
         screen_player_x = int(self.x) - cam_x
@@ -833,6 +1040,7 @@ class CastleExplorationScene:
                     border_color=self.theme.player_bubble_border,
                     text_color=self.theme.text_color,
                     speaker="필립",
+                    typewriter=self.typewriter,
                 )
             else:
                 screen_prop_rect = self.active_prop.rect.move(-cam_x, 0)
@@ -850,28 +1058,46 @@ class CastleExplorationScene:
                     border_color=self.theme.prop_bubble_border,
                     text_color=self.theme.text_color,
                     speaker=speaker_label,
+                    typewriter=self.typewriter,
                 )
+
+        if self.early_flow.is_speaking:
+            screen_player_rect = pygame.Rect(screen_player_x, screen_player_y, self.draw_w, self.draw_h)
+            draw_dialogue_box(
+                screen,
+                self.font,
+                self.font,
+                self.early_flow,
+                room=room,
+                player_rect=screen_player_rect,
+            )
 
         hud_panel = pygame.Surface((WIDTH, 76), pygame.SRCALPHA)
         hud_panel.fill((12, 14, 22, 165))
         screen.blit(hud_panel, (0, 0))
 
+        done, total = self.early_flow.collected_prereq_count()
         info_text = self.font.render(
-            f"{room.name} (단서 {len(self.collected_clues)}개) | 이동: ←/→ | 달리기: Shift | 문: W/↑ | 조사: E | 단서함: I | 설정: ESC",
+            f"{room.name} (초기단서 {done}/{total} · 수첩 {len(self.early_flow.notebook.entries)}개) | 이동: ←/→ | 문: W/↑ | 조사: E | 수첩: I | 설정: ESC",
             True,
             self.theme.hud_text_color,
         )
         screen.blit(info_text, (20, 14))
 
-        if self.status_banner:
+        if self.status_banner and not self.early_flow.is_transitioning_to_black:
             banner_surf = self.font.render(self.status_banner, True, (175, 235, 255))
             screen.blit(banner_surf, (20, 44))
 
-        if self.inventory_open:
+        draw_ledger_puzzle_modal(screen, self.font, self.font, self.early_flow)
+        if self.early_flow.notebook.is_open:
+            draw_investigation_notebook(screen, self.font, self.font, self.early_flow, self.rooms)
+        elif self.inventory_open:
             self._draw_clue_inventory(screen)
 
         if self.paused_settings_open:
             self.settings_screen.draw(screen)
+
+        self.early_flow.draw_blackout_overlay(screen)
 
     def _draw_clue_inventory(self, screen: pygame.Surface) -> None:
         overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
@@ -917,7 +1143,7 @@ class CastleExplorationScene:
         screen.blit(self.font.render(f"발견 위치: {selected_clue.found_at or '미기록'}", True, (175, 225, 205)), (detail_box.x + 20, detail_box.y + 92))
 
         text_y = detail_box.y + 136
-        for line in self._wrap_text(f"내용: {selected_clue.summary}", detail_box.width - 40):
+        for line in wrap_text(f"내용: {selected_clue.summary}", self.font, detail_box.width - 40):
             screen.blit(self.font.render(line, True, (240, 242, 248)), (detail_box.x + 20, text_y))
             text_y += 28
 
@@ -937,18 +1163,14 @@ class CastleExplorationScene:
             self._clue_images[clue.clue_id] = load_clue_image(image_file)
         return self._clue_images[clue.clue_id]
 
-    def _wrap_text(self, text: str, max_width: int) -> list[str]:
-        lines: list[str] = []
-        current = ""
-        for ch in text:
-            if self.font.size(current + ch)[0] > max_width and current:
-                lines.append(current)
-                current = ch if ch != " " else ""
-            else:
-                current += ch
-        if current:
-            lines.append(current)
-        return lines or [""]
+
+def _is_secret_door(door) -> bool:
+    d_id = str(getattr(door, "door_id", "") or "").lower()
+    target_id = str(getattr(door, "target_room_id", "") or "").lower()
+    label = str(getattr(door, "label", "") or "")
+    locked_label = str(getattr(door, "locked_label", "") or "")
+    combined = f"{label} {locked_label}"
+    return "secret" in d_id or "secret" in target_id or "비밀" in combined or "서재" in combined
 
 
 # ==============================================================================
@@ -974,13 +1196,13 @@ def assemble_game(font: pygame.font.Font) -> GameAssembly:
 
 
 # ==============================================================================
-# [메인 진입점] - 타이틀 -> 프롤로그 -> 하인 안내 -> 본편 탐색/퍼즐 씬 전환
+# [메인 진입점]
 # ==============================================================================
 def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble_game) -> None:
     pygame.init()
     settings = GameSettings(fullscreen=START_FULLSCREEN)
     screen = apply_display_mode(settings.fullscreen)
-    pygame.display.set_caption("폭설로 고립된 성채의 진실")
+    pygame.display.set_caption("Re:trace -하얀 성의 가면극-")
     clock = pygame.time.Clock()
     font = pygame.font.SysFont("malgungothic", 20)
     title_font = pygame.font.SysFont("malgungothic", 42, bold=True)
@@ -1005,11 +1227,18 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
         animator=animator,
     )
 
+    henry_death = HenryDeathScene(
+        font=font,
+        title_font=title_font,
+        speech_box_fn=draw_speech_box,
+    )
     snow_prologue = SnowPrologueScene(
         font=font,
         title_font=title_font,
         animator=animator,
         scroll_ui=load_scroll_ui_assets(),
+        speech_box_fn=draw_speech_box,
+        act1_on_finish=True,
     )
     prologue = PrologueScene(
         font=font,
@@ -1026,26 +1255,65 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
             asset_dir=BASE_DIR / "assets",
         ),
     )
-    servant_guide = ServantGuideScene(
-        player_animator=animator,
+    escort_scene = BanquetEscortScene(
         font=font,
-        config=ServantGuideConfig(
-            width=WIDTH,
-            height=HEIGHT,
-            floor_y=DEFAULT_FLOOR_Y,
-            asset_dir=BASE_DIR / "assets",
-        ),
+        title_font=title_font,
+        animator=animator,
+        rooms=create_castle_rooms(floor_y=DEFAULT_FLOOR_Y),
+    )
+    mercer_audience_scene = MercerAudienceScene(
+        font=font,
+        title_font=title_font,
+        animator=animator,
+        rooms=create_castle_rooms(floor_y=DEFAULT_FLOOR_Y),
+        theme=assembly.theme,
+    )
+    midgame_transition_scene = MidgameOfficeTransitionScene(
+        font=font,
+        title_font=title_font,
+        animator=animator,
+        rooms=create_castle_rooms(floor_y=DEFAULT_FLOOR_Y),
+        theme=assembly.theme,
+        small_font=font,
+    )
+    midgame_investigation: MidgameInvestigationController | None = None
+    midgame_demo_finished = False
+    fade_transition = SceneFadeTransition(
+        fade_out_duration=0.45,
+        hold_duration=0.22,
+        fade_in_duration=0.45,
     )
 
+    prologue_settings = SettingsScreen(
+        font=font,
+        title_font=title_font,
+        settings=settings,
+    )
+    prologue_paused = False
+
     def enter_prologue_scene(name: str) -> str:
-        """프롤로그 장면에 들어가기 전 준비. 장면 이름을 그대로 돌려준다."""
-        if name == "prologue":
+        nonlocal prologue_paused
+        prologue_paused = False
+        if name == "henry_death":
+            henry_death.start()
+        elif name == "prologue":
             prologue.start()
-        elif name == "servant_guide":
-            servant_guide.start()
+        elif name == "snow_prologue":
+            snow_prologue.start()
         return name
 
-    def create_castle_exploration() -> CastleExplorationScene:
+    def handle_after_mercer_blackout() -> None:
+        nonlocal scene_mode, prologue_paused
+        prologue_paused = False
+        midgame_transition_scene.start()
+        scene_mode = "midgame_transition"
+
+    early_flow = EarlyClueFlowController(on_next_scene=handle_after_mercer_blackout)
+
+    def create_castle_exploration(
+        start_room_id: str = "lobby_a",
+        start_x: float = 200.0,
+    ) -> CastleExplorationScene:
         animator.set_state("idle", "right")
         castle_rooms = create_castle_rooms(floor_y=DEFAULT_FLOOR_Y)
         return CastleExplorationScene(
@@ -1056,13 +1324,40 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
             theme=assembly.theme,
             sound=assembly.sound,
             settings=settings,
-            start_room_id="lobby_a",
-            start_x=200.0,
+            early_flow=early_flow,
+            start_room_id=start_room_id,
+            start_x=start_x,
         )
 
     exploration = create_castle_exploration()
     puzzle_scene = assembly.puzzle_scene
     scene_mode = "title"
+
+    def switch_to_hall_x_exploration() -> None:
+        nonlocal exploration, scene_mode
+        hall_x_room = mercer_audience_scene.rooms.get("hall_x")
+        hall_x_world_w = float(hall_x_room.world_w) if hall_x_room is not None else float(WIDTH)
+        spawn_x = max(260.0, min(hall_x_world_w - 220.0, hall_x_world_w * 0.45))
+        exploration = create_castle_exploration(start_room_id="hall_x", start_x=spawn_x)
+        exploration.start_free_investigation_monologue()
+        scene_mode = "exploration"
+
+    def enter_midgame_investigation() -> None:
+        nonlocal midgame_investigation, midgame_demo_finished, prologue_paused, scene_mode
+        animator.set_state("idle", "right")
+        prologue_paused = False
+        midgame_demo_finished = False
+        midgame_investigation = MidgameInvestigationController.from_early_flow(
+            early_flow=early_flow,
+            font=font,
+            small_font=font,
+            animator=animator,
+            rooms=create_castle_rooms(floor_y=DEFAULT_FLOOR_Y),
+            start_room_id=midgame_transition_scene.current_room_id,
+            start_x=midgame_transition_scene._actor_pos("philip"),
+            play_opening_monologue=True,
+        )
+        scene_mode = "midgame_investigation"
 
     running = True
     while running:
@@ -1071,8 +1366,12 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
         music.set_volume(settings.music_volume)
         if scene_mode == "exploration":
             music.play_for_room(exploration.current_room_id)
+        elif scene_mode == "midgame_transition":
+            music.play_for_room(midgame_transition_scene.current_room_id)
+        elif scene_mode == "midgame_investigation" and midgame_investigation is not None:
+            music.play_for_room(midgame_investigation.current_room_id)
         else:
-            music.play(scene_mode)
+            music.play(scene_mode if scene_mode != "next_scene" else "exploration")
 
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -1083,6 +1382,26 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
                 toggle_fullscreen()
                 continue
 
+            if fade_transition.active:
+                continue
+
+            if scene_mode in ("henry_death", "prologue", "snow_prologue", "midgame_transition"):
+                if prologue_paused:
+                    action = prologue_settings.handle_event(event, toggle_fullscreen)
+                    if action == "resume":
+                        prologue_paused = False
+                    elif action == "quit":
+                        running = False
+                    continue
+
+                if event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_TAB:
+                        continue
+                    if event.key == pygame.K_ESCAPE:
+                        prologue_paused = True
+                        prologue_settings.selected_idx = 0
+                        continue
+
             if scene_mode == "title":
                 action = title_menu.handle_event(event)
                 if action == "start":
@@ -1090,23 +1409,58 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
                 elif action == "quit":
                     running = False
 
+            elif scene_mode == "henry_death":
+                if henry_death.handle_event(event):
+                    next_scene = _next_prologue_scene("henry_death")
+                    if next_scene == "escort":
+                        escort_scene.start()
+                        scene_mode = "escort"
+                    else:
+                        scene_mode = enter_prologue_scene(next_scene)
+
             elif scene_mode == "prologue":
                 if prologue.handle_event(event):
-                    scene_mode = enter_prologue_scene(_next_prologue_scene("prologue"))
-                    if scene_mode == "exploration":
-                        exploration = create_castle_exploration()
-
-            elif scene_mode == "servant_guide":
-                if servant_guide.handle_event(event):
-                    scene_mode = enter_prologue_scene(_next_prologue_scene("servant_guide"))
-                    if scene_mode == "exploration":
-                        exploration = create_castle_exploration()
+                    next_scene = _next_prologue_scene("prologue")
+                    if next_scene == "escort":
+                        escort_scene.start()
+                        scene_mode = "escort"
+                    else:
+                        scene_mode = enter_prologue_scene(next_scene)
 
             elif scene_mode == "snow_prologue":
-                if snow_prologue.handle_event(event):
-                    scene_mode = enter_prologue_scene(_next_prologue_scene("snow_prologue"))
-                    if scene_mode == "exploration":
-                        exploration = create_castle_exploration()
+                snow_prologue.handle_event(event)
+                if snow_prologue.finished:
+                    escort_scene.start()
+                    scene_mode = "escort"
+
+            elif scene_mode == "escort":
+                escort_scene.handle_event(event)
+
+            elif scene_mode == "mercer_audience":
+                mercer_audience_scene.handle_event(event)
+
+            elif scene_mode == "midgame_transition":
+                midgame_transition_scene.handle_event(event)
+
+            elif scene_mode == "midgame_investigation" and midgame_investigation is not None:
+                if prologue_paused:
+                    action = prologue_settings.handle_event(event, toggle_fullscreen)
+                    if action == "resume":
+                        prologue_paused = False
+                    elif action == "quit":
+                        running = False
+                    continue
+
+                modal_open = (
+                    midgame_investigation.letterbox_overlay.is_open
+                    or midgame_investigation.puzzle.is_open
+                    or midgame_investigation.notebook_open
+                )
+                if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE and not modal_open:
+                    prologue_paused = True
+                    prologue_settings.selected_idx = 0
+                else:
+                    midgame_investigation.handle_event(event)
 
             elif scene_mode == "exploration":
                 trigger = exploration.handle_event(event, toggle_fullscreen)
@@ -1123,55 +1477,124 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
         if scene_mode == "title":
             title_menu.update(dt)
             title_menu.draw(screen)
+        elif scene_mode == "henry_death":
+            if not prologue_paused:
+                if henry_death.update(dt):
+                    next_scene = _next_prologue_scene("henry_death")
+                    if next_scene == "escort":
+                        escort_scene.start()
+                        scene_mode = "escort"
+                        escort_scene.draw(screen)
+                    else:
+                        scene_mode = enter_prologue_scene(next_scene)
+                        prologue.draw(screen)
+                else:
+                    henry_death.draw(screen)
+            else:
+                henry_death.draw(screen)
+                prologue_settings.draw(screen)
         elif scene_mode == "prologue":
-            if prologue.update(dt):
-                scene_mode = enter_prologue_scene(_next_prologue_scene("prologue"))
-                if scene_mode == "exploration":
-                    exploration = create_castle_exploration()
-                    exploration.draw(screen)
-                elif scene_mode == "servant_guide":
-                    servant_guide.draw(screen)
-                else:
-                    snow_prologue.draw(screen)
-            else:
-                prologue.draw(screen)
-        elif scene_mode == "servant_guide":
-            servant_guide.update(dt)
-            if servant_guide.finished:
-                scene_mode = enter_prologue_scene(_next_prologue_scene("servant_guide"))
-                if scene_mode == "exploration":
-                    exploration = create_castle_exploration()
-                    exploration.draw(screen)
-                else:
-                    snow_prologue.draw(screen)
-            else:
-                servant_guide.draw(screen)
-        elif scene_mode == "snow_prologue":
-            snow_prologue.update(dt)
-            if snow_prologue.finished:
-                scene_mode = enter_prologue_scene(_next_prologue_scene("snow_prologue"))
-                if scene_mode == "exploration":
-                    exploration = create_castle_exploration()
-                    exploration.draw(screen)
+            if not prologue_paused:
+                if prologue.update(dt):
+                    next_scene = _next_prologue_scene("prologue")
+                    if next_scene == "escort":
+                        escort_scene.start()
+                        scene_mode = "escort"
+                        escort_scene.draw(screen)
+                    else:
+                        scene_mode = enter_prologue_scene(next_scene)
+                        snow_prologue.draw(screen)
                 else:
                     prologue.draw(screen)
             else:
+                prologue.draw(screen)
+                prologue_settings.draw(screen)
+        elif scene_mode == "snow_prologue":
+            if not prologue_paused:
+                snow_prologue.update(dt)
+                if snow_prologue.finished:
+                    escort_scene.start()
+                    scene_mode = "escort"
+                    escort_scene.draw(screen)
+                else:
+                    snow_prologue.draw(screen)
+            else:
                 snow_prologue.draw(screen)
+                prologue_settings.draw(screen)
+        elif scene_mode == "escort":
+            if escort_scene.update(dt):
+                mercer_audience_scene.start(start_x=PHILIP_AUDIENCE_X)
+                scene_mode = "mercer_audience"
+                mercer_audience_scene.draw(screen)
+            else:
+                escort_scene.draw(screen)
+        elif scene_mode == "mercer_audience":
+            if fade_transition.active:
+                fade_transition.update(dt)
+                mercer_audience_scene.draw(screen)
+                fade_transition.draw(screen)
+            elif mercer_audience_scene.update(dt):
+                fade_transition.start(switch_to_hall_x_exploration)
+                mercer_audience_scene.draw(screen)
+                fade_transition.draw(screen)
+            else:
+                mercer_audience_scene.draw(screen)
+        elif scene_mode == "midgame_transition":
+            if fade_transition.active:
+                fade_transition.update(dt)
+                midgame_transition_scene.draw(screen)
+                fade_transition.draw(screen)
+            elif not prologue_paused:
+                if midgame_transition_scene.update(dt):
+                    fade_transition.start(enter_midgame_investigation)
+                    midgame_transition_scene.draw(screen)
+                    fade_transition.draw(screen)
+                else:
+                    midgame_transition_scene.draw(screen)
+            else:
+                midgame_transition_scene.draw(screen)
+                prologue_settings.draw(screen)
+        elif scene_mode == "midgame_investigation" and midgame_investigation is not None:
+            if not prologue_paused:
+                if not midgame_demo_finished and midgame_investigation.update(dt):
+                    midgame_demo_finished = True
+                midgame_investigation.draw(screen)
+                if midgame_demo_finished:
+                    end_banner = font.render(
+                        "2차 수사 데모가 완료되었습니다. (ESC: 설정 / 창 닫기)",
+                        True,
+                        (255, 235, 160),
+                    )
+                    screen.blit(end_banner, (WIDTH // 2 - end_banner.get_width() // 2, 92))
+                if fade_transition.active:
+                    fade_transition.update(dt)
+                    fade_transition.draw(screen)
+            else:
+                midgame_investigation.draw(screen)
+                prologue_settings.draw(screen)
         elif scene_mode == "exploration":
-            exploration.update(dt)
-            exploration.draw(screen)
+            if fade_transition.active:
+                fade_transition.update(dt)
+                exploration.draw(screen)
+                fade_transition.draw(screen)
+            else:
+                exploration.update(dt)
+                exploration.draw(screen)
         elif scene_mode == "puzzle":
             if getattr(puzzle_scene, "is_overlay", False):
                 exploration.draw(screen)
             puzzle_scene.update(dt)
             puzzle_scene.draw(screen)
+        elif scene_mode == "next_scene":
+            screen.fill((0, 0, 0))
 
         pygame.display.flip()
 
     pygame.quit()
 
 
-from ui_screens import apply_ui; apply_ui(globals())
+from ui_screens import apply_ui
+apply_ui(globals())
 
 if __name__ == "__main__":
     main()

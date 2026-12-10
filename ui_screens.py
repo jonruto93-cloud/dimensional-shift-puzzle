@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import functools
 import math
 from pathlib import Path
 import random
 from typing import Any, Callable, Sequence
 import pygame
+
+from ui.dialogue import DEFAULT_CHARS_PER_SEC, TypewriterState, UITheme
 
 
 WIDTH, HEIGHT = 1280, 720
@@ -29,7 +32,6 @@ def get_ui_font(size: int, bold: bool = False) -> pygame.font.Font:
             for p in sorted(font_dir.glob(ext)):
                 f = pygame.font.Font(str(p), size)
                 if bold:
-                    # 폰트 파일을 쓸 때도 굵게 요청이 먹히도록 한다.
                     f.set_bold(True)
                 return f
     return pygame.font.SysFont("malgungothic", size, bold=bold)
@@ -91,8 +93,6 @@ def load_clue_picture(filename: str, max_size: tuple[int, int]) -> pygame.Surfac
         if rw > 0 and rh > 0:
             ratio = min(max_size[0] / rw, max_size[1] / rh)
             if ratio >= 1.8:
-                # 작은 픽셀 그림을 많이 키울 때는 정수배 최근접 확대로 또렷하게 둔다.
-                # (2.9배처럼 아슬아슬한 경우도 3배로 올려 크기가 들쭉날쭉하지 않게 한다)
                 n = max(1, int(ratio + 0.2))
                 result = pygame.transform.scale(raw, (rw * n, rh * n))
             else:
@@ -231,7 +231,7 @@ class TitleMenuScene:
         sub_surf = self.sub_font.render("제1막  도착과 위화감", True, (188, 174, 146))
         screen.blit(sub_surf, (left_x, 168))
 
-        title_text = "폭설로 고립된 성채의 진실"
+        title_text = "Re:trace -하얀 성의 가면극-"
         title_shadow = self.title_font.render(title_text, True, (8, 10, 16))
         title_surf = self.title_font.render(title_text, True, (245, 236, 212))
         screen.blit(title_shadow, (left_x + 2, 208))
@@ -284,11 +284,18 @@ class TitleMenuScene:
 # 2. ESC 일시정지 화면 (화면 80% 양피지 패널)
 # ==============================================================================
 class SettingsScreen:
-    def __init__(self, font: pygame.font.Font, title_font: pygame.font.Font, settings: Any) -> None:
+    def __init__(
+        self,
+        font: pygame.font.Font,
+        title_font: pygame.font.Font,
+        settings: Any,
+        allow_clues: bool = True,
+    ) -> None:
         self.font = get_ui_font(20)
         self.title_font = get_ui_font(34, bold=True)
         self.small_font = get_ui_font(16)
         self.settings = settings
+        self.allow_clues = allow_clues
 
         panel_w, panel_h = int(WIDTH * 0.80), int(HEIGHT * 0.80)
         self.panel_rect = pygame.Rect((WIDTH - panel_w) // 2, (HEIGHT - panel_h) // 2, panel_w, panel_h)
@@ -337,12 +344,11 @@ class SettingsScreen:
         if idx == 0:
             return "resume"
         if idx == 1:
-            return "open_clues"
+            return "open_clues" if self.allow_clues else None
         if idx == 2:
             on_toggle_fullscreen()
             return None
         if idx == 3:
-            # Enter / 클릭은 음소거 ↔ 복구
             current = float(getattr(self.settings, "music_volume", 0.55))
             self.settings.music_volume = 0.0 if current > 0.0 else 0.55
             return None
@@ -366,9 +372,10 @@ class SettingsScreen:
         mode_label = "전체화면" if self.settings.fullscreen else "창화면 (1280x720)"
         vol = float(getattr(self.settings, "music_volume", 0.55))
         vol_label = "꺼짐" if vol <= 0.0 else f"◀ {int(round(vol * 100))}% ▶"
+        clue_right = "Tab / I" if self.allow_clues else "프롤로그 중 비활성"
         rows = [
             ("계속하기", "ESC"),
-            ("단서 수첩 열기", "Tab / I"),
+            ("단서 수첩 열기", clue_right),
             ("화면 모드 전환", mode_label),
             ("음악 음량", vol_label),
             ("게임 종료", "종료"),
@@ -383,11 +390,18 @@ class SettingsScreen:
             row = pygame.Rect(start_x, start_y + idx * 72, row_w, 56)
             self.option_rects.append(row)
             is_sel = idx == self.selected_idx
+            disabled = idx == 1 and not self.allow_clues
 
-            bg = (112, 76, 42) if is_sel else (218, 198, 162)
-            border = (240, 195, 95) if is_sel else (138, 106, 68)
-            l_col = (255, 246, 222) if is_sel else (54, 34, 18)
-            r_col = (255, 226, 145) if is_sel else (105, 74, 42)
+            if disabled:
+                bg = (202, 184, 152)
+                border = (146, 122, 92)
+                l_col = (128, 102, 74)
+                r_col = (138, 112, 82)
+            else:
+                bg = (112, 76, 42) if is_sel else (218, 198, 162)
+                border = (240, 195, 95) if is_sel else (138, 106, 68)
+                l_col = (255, 246, 222) if is_sel else (54, 34, 18)
+                r_col = (255, 226, 145) if is_sel else (105, 74, 42)
 
             pygame.draw.rect(screen, bg, row, border_radius=8)
             pygame.draw.rect(screen, border, row, 2 if is_sel else 1, border_radius=8)
@@ -409,8 +423,6 @@ class ClueInventoryOverlay:
         self.font = get_ui_font(19)
         self.title_font = get_ui_font(28, bold=True)
         self.small_font = get_ui_font(18)
-        # 창을 1280x720이 아닌 크기로 늘려 띄우면 1픽셀짜리 세로획(닫의 ㅏ 등)이
-        # 확대 과정에서 통째로 지워진다. 짧은 안내 글씨는 굵게 뽑아 획을 2픽셀로 만든다.
         self.button_font = get_ui_font(20, bold=True)
         self.hint_font = get_ui_font(17, bold=True)
 
@@ -497,7 +509,10 @@ class ClueInventoryOverlay:
 
             for i, cid in enumerate(visible):
                 real_idx = self.scroll_offset + i
-                clue = clue_catalog[cid]
+                clue = clue_catalog.get(cid) if isinstance(clue_catalog, dict) else None
+                raw_title = getattr(clue, "title", "") if clue is not None else ""
+                display_title = raw_title if (raw_title and raw_title != cid) else cid
+
                 row = pygame.Rect(list_box.x + 10, list_box.y + 10 + i * 52, list_box.width - 20, 44)
                 self.item_rects.append((real_idx, row))
                 is_sel = real_idx == self.selected_idx
@@ -507,29 +522,37 @@ class ClueInventoryOverlay:
                 pygame.draw.rect(screen, bg, row, border_radius=6)
                 pygame.draw.rect(screen, (138, 104, 68), row, 1, border_radius=6)
 
-                lbl = self.font.render(f"{real_idx + 1}. {clue.title}", True, fg)
+                lbl = self.font.render(f"{real_idx + 1}. {display_title}", True, fg)
                 screen.blit(lbl, (row.x + 12, row.centery - lbl.get_height() // 2))
 
-            sel_clue = clue_catalog[clue_order[self.selected_idx]]
-            t_surf = self.title_font.render(sel_clue.title, True, ink_title)
-            loc_surf = self.small_font.render(f"발견 위치: {sel_clue.found_at or '미기록'}", True, (118, 82, 48))
+            sel_id = clue_order[self.selected_idx]
+            sel_clue = clue_catalog.get(sel_id) if isinstance(clue_catalog, dict) else None
+            raw_sel_title = getattr(sel_clue, "title", "") if sel_clue is not None else ""
+            sel_title = raw_sel_title if (raw_sel_title and raw_sel_title != sel_id) else sel_id
+            sel_loc = (getattr(sel_clue, "found_at", "") if sel_clue is not None else "") or "미기록"
+            sel_summary = (
+                (getattr(sel_clue, "summary", "") if sel_clue is not None else "")
+                or "상세 설명이 아직 등록되지 않은 단서입니다."
+            )
+
+            t_surf = self.title_font.render(sel_title, True, ink_title)
+            loc_surf = self.small_font.render(f"발견 위치: {sel_loc}", True, (118, 82, 48))
             screen.blit(t_surf, (detail_box.x + 24, detail_box.y + 22))
             screen.blit(loc_surf, (detail_box.x + 24, detail_box.y + 66))
 
             sep_y = detail_box.y + 98
             pygame.draw.line(screen, (175, 146, 106), (detail_box.x + 20, sep_y), (detail_box.right - 20, sep_y), 2)
 
-            wrapped = wrap_korean_text(sel_clue.summary, self.font, detail_box.width - 48)
+            wrapped = wrap_korean_text(sel_summary, self.font, detail_box.width - 48)
             for i, line in enumerate(wrapped):
                 s_surf = self.font.render(line, True, ink_body)
                 screen.blit(s_surf, (detail_box.x + 24, sep_y + 18 + i * 32))
 
-            # 설명 글 아래에 단서 그림을 띄운다 (ClueData.image_file 이 있는 단서만).
             area_top = sep_y + 18 + len(wrapped) * 32 + 16
             area_h = detail_box.bottom - 24 - area_top
             if area_h >= 90:
                 pic = load_clue_picture(
-                    getattr(sel_clue, "image_file", ""),
+                    getattr(sel_clue, "image_file", "") if sel_clue is not None else "",
                     (min(detail_box.width - 60, 360), min(area_h - 24, 210)),
                 )
                 if pic is not None:
@@ -547,52 +570,149 @@ class ClueInventoryOverlay:
 # 4. MainStory_game.py 1줄 연동용 패치 함수
 # ==============================================================================
 def apply_ui(ns: dict[str, Any]) -> None:
-    """MainStory_game.py의 globals()를 받아 타이틀·ESC 일시정지·Tab 단서창을 자동 연결"""
+    """MainStory_game.py의 globals()를 받아 타이틀·ESC 일시정지·Tab 단서창 및 프롤로그 일시정지를 연결"""
     ns["TitleMenuScene"] = TitleMenuScene
     ns["SettingsScreen"] = SettingsScreen
+    ns["TypewriterState"] = TypewriterState
+    ns["UITheme"] = UITheme
+    ns["DEFAULT_CHARS_PER_SEC"] = DEFAULT_CHARS_PER_SEC
 
     exploration_cls = ns.get("CastleExplorationScene")
-    if exploration_cls is None:
-        return
+    if exploration_cls is not None:
+        orig_handle_event = exploration_cls.handle_event
 
-    orig_handle_event = exploration_cls.handle_event
+        def patched_handle_event(self, event: pygame.event.Event, on_toggle_fullscreen: Callable[[], None]):
+            if self.paused_settings_open:
+                action = self.settings_screen.handle_event(event, on_toggle_fullscreen)
+                if action == "resume":
+                    self.paused_settings_open = False
+                elif action == "open_clues":
+                    self.paused_settings_open = False
+                    self.inventory_open = True
+                elif action == "quit":
+                    pygame.event.post(pygame.event.Event(pygame.QUIT))
+                return None
 
-    def patched_handle_event(self, event: pygame.event.Event, on_toggle_fullscreen: Callable[[], None]):
-        if self.paused_settings_open:
-            action = self.settings_screen.handle_event(event, on_toggle_fullscreen)
-            if action == "resume":
-                self.paused_settings_open = False
-            elif action == "open_clues":
-                self.paused_settings_open = False
+            if self.inventory_open:
+                overlay = getattr(self, "_clue_overlay", None)
+                if overlay is None:
+                    overlay = ClueInventoryOverlay(self.font, self.title_font)
+                    self._clue_overlay = overlay
+                overlay.selected_idx = self.selected_clue_idx
+                if overlay.handle_event(event, self.clue_order):
+                    self.inventory_open = False
+                self.selected_clue_idx = overlay.selected_idx
+                return None
+
+            if event.type == pygame.KEYDOWN and event.key in (pygame.K_TAB, pygame.K_i) and self.dialogue_index is None:
                 self.inventory_open = True
-            elif action == "quit":
-                pygame.event.post(pygame.event.Event(pygame.QUIT))
-            return None
+                return None
 
-        if self.inventory_open:
+            return orig_handle_event(self, event, on_toggle_fullscreen)
+
+        def patched_draw_clue_inventory(self, screen: pygame.Surface) -> None:
             overlay = getattr(self, "_clue_overlay", None)
             if overlay is None:
                 overlay = ClueInventoryOverlay(self.font, self.title_font)
                 self._clue_overlay = overlay
             overlay.selected_idx = self.selected_clue_idx
-            if overlay.handle_event(event, self.clue_order):
-                self.inventory_open = False
-            self.selected_clue_idx = overlay.selected_idx
-            return None
+            overlay.draw(screen, self.clue_order, self.clue_catalog)
 
-        if event.type == pygame.KEYDOWN and event.key in (pygame.K_TAB, pygame.K_i) and self.dialogue_index is None:
-            self.inventory_open = True
-            return None
+        exploration_cls.handle_event = patched_handle_event
+        exploration_cls._draw_clue_inventory = patched_draw_clue_inventory
 
-        return orig_handle_event(self, event, on_toggle_fullscreen)
+    # 프롤로그 씬(HenryDeathScene / PrologueScene / SnowPrologueScene):
+    # Tab / ESC 건너뛰기 차단 + ESC 입력 시 일시정지 후 SettingsScreen 표시
+    prologue_state = {
+        "paused": False,
+        "menu": None,
+        "settings_obj": None,
+        "active_scene": None,
+    }
 
-    def patched_draw_clue_inventory(self, screen: pygame.Surface) -> None:
-        overlay = getattr(self, "_clue_overlay", None)
-        if overlay is None:
-            overlay = ClueInventoryOverlay(self.font, self.title_font)
-            self._clue_overlay = overlay
-        overlay.selected_idx = self.selected_clue_idx
-        overlay.draw(screen, self.clue_order, self.clue_catalog)
+    def _toggle_fs() -> None:
+        surf = pygame.display.get_surface()
+        is_full = bool(surf.get_flags() & pygame.FULLSCREEN) if surf is not None else False
+        new_full = not is_full
+        if prologue_state["settings_obj"] is not None:
+            prologue_state["settings_obj"].fullscreen = new_full
+        if new_full:
+            pygame.display.set_mode((WIDTH, HEIGHT), pygame.FULLSCREEN)
+        else:
+            pygame.display.set_mode((WIDTH, HEIGHT))
 
-    exploration_cls.handle_event = patched_handle_event
-    exploration_cls._draw_clue_inventory = patched_draw_clue_inventory
+    def _get_prologue_menu() -> SettingsScreen:
+        menu = prologue_state["menu"]
+        if menu is None:
+            surf = pygame.display.get_surface()
+            is_full = bool(surf.get_flags() & pygame.FULLSCREEN) if surf is not None else False
+            st = type("ProloguePauseSettings", (), {"fullscreen": is_full, "music_volume": 0.55})()
+            prologue_state["settings_obj"] = st
+            menu = SettingsScreen(get_ui_font(20), get_ui_font(34, bold=True), st, allow_clues=False)
+            prologue_state["menu"] = menu
+        return menu
+
+    for cls_name in ("HenryDeathScene", "PrologueScene", "SnowPrologueScene"):
+        scene_cls = ns.get(cls_name)
+        if scene_cls is None or getattr(scene_cls, "_prologue_pause_patched", False):
+            continue
+
+        orig_start = getattr(scene_cls, "start", None)
+        if callable(orig_start):
+            @functools.wraps(orig_start)
+            def wrapped_start(self, *args, _orig=orig_start, **kwargs):
+                prologue_state["paused"] = False
+                prologue_state["active_scene"] = self
+                return _orig(self, *args, **kwargs)
+
+            scene_cls.start = wrapped_start
+
+        orig_he = scene_cls.handle_event
+
+        @functools.wraps(orig_he)
+        def wrapped_handle_event(self, event: pygame.event.Event, _orig=orig_he, _name=cls_name):
+            prologue_state["active_scene"] = self
+            menu = _get_prologue_menu()
+
+            if prologue_state["paused"]:
+                action = menu.handle_event(event, _toggle_fs)
+                if action == "resume":
+                    prologue_state["paused"] = False
+                elif action == "quit":
+                    pygame.event.post(pygame.event.Event(pygame.QUIT))
+                return False if _name != "SnowPrologueScene" else None
+
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_TAB:
+                    return False if _name != "SnowPrologueScene" else None
+                if event.key == pygame.K_ESCAPE:
+                    surf = pygame.display.get_surface()
+                    if prologue_state["settings_obj"] is not None and surf is not None:
+                        prologue_state["settings_obj"].fullscreen = bool(surf.get_flags() & pygame.FULLSCREEN)
+                    menu.selected_idx = 0
+                    prologue_state["paused"] = True
+                    return False if _name != "SnowPrologueScene" else None
+
+            return _orig(self, event)
+
+        orig_up = scene_cls.update
+
+        @functools.wraps(orig_up)
+        def wrapped_update(self, dt: float, _orig=orig_up, _name=cls_name):
+            prologue_state["active_scene"] = self
+            if prologue_state["paused"]:
+                return False if _name != "SnowPrologueScene" else None
+            return _orig(self, dt)
+
+        orig_dr = scene_cls.draw
+
+        @functools.wraps(orig_dr)
+        def wrapped_draw(self, screen: pygame.Surface, _orig=orig_dr):
+            _orig(self, screen)
+            if prologue_state["paused"] and prologue_state["active_scene"] is self:
+                _get_prologue_menu().draw(screen)
+
+        scene_cls.handle_event = wrapped_handle_event
+        scene_cls.update = wrapped_update
+        scene_cls.draw = wrapped_draw
+        scene_cls._prologue_pause_patched = True

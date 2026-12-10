@@ -40,6 +40,12 @@ LAYER_SPECS: list[tuple[str, float]] = [
     ("Plan_2.png", 1.00),
 ]
 
+# 계단/단상 등 특정 구역에서 캐릭터가 올라가지 못하도록 막는 이동 X 범위 (min_x, max_x)
+# hall_x 오른쪽 끝(1004.0)까지 걸어가서 hall_e1으로 넘어갈 수 있도록 1020.0까지 허용
+ROOM_WALK_BOUNDS: dict[str, tuple[float, float]] = {
+    "hall_x": (24.0, 1020.0),
+}
+
 
 # ==============================================================================
 # [2. 퍼즐 모듈 및 단서 연동 데이터 구조]
@@ -74,7 +80,7 @@ class ClueData:
 
 
 # ==============================================================================
-# [3. 맵 / 문 / 조사 오브젝트 데이터 구조]
+# [3. 맵 / 문 / 조사 오브젝트 / NPC 데이터 구조]
 # ==============================================================================
 @dataclass
 class DialogueLine:
@@ -117,6 +123,21 @@ class DoorData:
 
 
 @dataclass
+class NpcData:
+    npc_id: str
+    name: str
+    x: float
+    facing: str = "left"  # "left" | "right"
+    character_name: str = "maid_extra"
+    prompt: str = "대화하기 [E]"
+    lines: list[DialogueLine] = field(default_factory=list)
+    animator: CharacterAnimator | None = None
+    scale: float = SCALE
+    anim_state: str = "idle"
+    visible: bool = True
+
+
+@dataclass
 class RoomData:
     room_id: str
     name: str
@@ -124,11 +145,34 @@ class RoomData:
     floor_y: int = DEFAULT_FLOOR_Y
     doors: list[DoorData] = field(default_factory=list)
     props: list[PropData] = field(default_factory=list)
+    npcs: list[NpcData] = field(default_factory=list)
     bg_image: pygame.Surface | None = None
     tint: tuple[int, int, int, int] | None = None
     # 눈 파티클을 뿌릴 창문(유리) 영역
     windows: list[pygame.Rect] = field(default_factory=list)
     outdoor: bool = False
+    # 계단/단상처럼 x 위치에 따라 바닥 높이가 달라지는 방의 높이 제어점 [(x, y), ...]
+    floor_profile: list[tuple[float, float]] = field(default_factory=list)
+
+    def floor_y_at(self, foot_x: float) -> float:
+        """캐릭터 발 중앙 X좌표(foot_x)에 해당하는 자연스러운 바닥 Y좌표를 반환한다."""
+        if not self.floor_profile:
+            return float(self.floor_y)
+        pts = self.floor_profile
+        if foot_x <= pts[0][0]:
+            return float(pts[0][1])
+        if foot_x >= pts[-1][0]:
+            return float(pts[-1][1])
+        for i in range(len(pts) - 1):
+            x0, y0 = pts[i]
+            x1, y1 = pts[i + 1]
+            if x0 <= foot_x <= x1:
+                span = x1 - x0
+                if span <= 1e-6:
+                    return float(y1)
+                t = (foot_x - x0) / span
+                return float(y0 + (y1 - y0) * t)
+        return float(self.floor_y)
 
 
 @dataclass
@@ -137,6 +181,11 @@ class CastleRoomData(RoomData):
     exit_right: str | None = None
     world_w: int = WIDTH
     locked_exits: dict[str, PuzzleTrigger] = field(default_factory=dict)
+
+
+def get_room_floor_y(room: RoomData, player_x: float, sprite_w: float = FRAME_W * SCALE) -> float:
+    """플레이어 스프라이트 좌측 x 기준 발 중앙 X를 계산해 현재 바닥 Y를 구한다."""
+    return room.floor_y_at(player_x + sprite_w * 0.5)
 
 
 # ==============================================================================
@@ -204,7 +253,6 @@ def load_room_background(
         if rh <= 0:
             return None
 
-        # 한 화면짜리 방(allow_tile=False)은 반복 없이 목표 크기에 맞춰 스케일링
         if not allow_tile:
             return pygame.transform.smoothscale(raw, (max(WIDTH, target_world_w), HEIGHT))
 
@@ -225,20 +273,12 @@ def load_room_background(
         return None
 
 
-# ------------------------------------------------------------------------------
-# 조사 오브젝트 아이콘 / 단서 상세 그림 로더
-# ------------------------------------------------------------------------------
 def load_prop_icon(
     filename: str,
     height: int | None = None,
     width: int | None = None,
     prop_dir: Path = PROP_ASSET_DIR,
 ) -> pygame.Surface | None:
-    """맵 바닥에 놓을 픽셀 아트 아이콘을 불러온다.
-
-    투명한 여백은 잘라내고 height / width 중 지정한 쪽에 맞춰 비율을 유지한 채
-    확대한다. 픽셀 아트가 뭉개지지 않도록 smoothscale이 아닌 scale(최근접)을 쓴다.
-    """
     path = prop_dir / filename
     if not path.exists():
         return None
@@ -266,7 +306,6 @@ def make_icon_outline(
     color: tuple[int, int, int] = (255, 232, 150),
     pad: int = 3,
 ) -> pygame.Surface | None:
-    """아이콘 실루엣을 테두리로 만들어 둔다. 플레이어가 가까이 왔을 때만 깔아준다."""
     if icon is None:
         return None
     try:
@@ -284,18 +323,11 @@ def make_icon_outline(
 
 
 def apply_blizzard_look(bg: pygame.Surface) -> pygame.Surface:
-    """실외 배경을 눈보라 속처럼 흐리고 희뿌옇게 만든다.
-
-    먼 곳(화면 위)일수록 세게, 발밑(화면 아래)은 약하게 걸어서 주인공 주변은
-    또렷하게 남긴다. 방을 만들 때 한 번만 계산한다.
-    """
     w, h = bg.get_size()
     if w <= 0 or h <= 0:
         return bg
     try:
         out = bg.copy()
-
-        # 1) 축소 후 확대로 흐리게 만든 판을 세로 그라데이션으로 덮는다.
         small = pygame.transform.smoothscale(
             bg, (max(1, w // BLIZZARD_BLUR), max(1, h // BLIZZARD_BLUR))
         )
@@ -308,7 +340,6 @@ def apply_blizzard_look(bg: pygame.Surface) -> pygame.Surface:
         blurred.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
         out.blit(blurred, (0, 0))
 
-        # 2) 흰 안개
         haze = pygame.Surface((w, h), pygame.SRCALPHA)
         for y in range(h):
             t = y / max(1, h - 1)
@@ -325,7 +356,6 @@ def load_clue_image(
     max_size: tuple[int, int] = (260, 190),
     clue_dir: Path = CLUE_ASSET_DIR,
 ) -> pygame.Surface | None:
-    """단서함 상세 칸에 띄울 그림. 비율을 유지한 채 max_size 안에 들어오게 맞춘다."""
     if not filename:
         return None
     path = clue_dir / filename
@@ -369,6 +399,94 @@ def slice_strip(
 
 def build_flipped_frames(frames: list[pygame.Surface]) -> list[pygame.Surface]:
     return [pygame.transform.flip(frame, True, False) for frame in frames]
+
+
+def load_maid_extra_frames(
+    path: Path,
+    cols: int = 10,
+    scale: float = SCALE,
+) -> list[pygame.Surface]:
+    """Maid_extra_idle.png 같은 가로 시트를 균등 분할하고, 전 프레임 공통 영역으로 크롭한 뒤
+    nearest 방식(transform.scale)으로 확대한다. (도트 보존 + 프레임 간 위치 유지)
+    """
+    if not path.exists():
+        return []
+    sheet = pygame.image.load(str(path)).convert_alpha()
+    sw, sh = sheet.get_size()
+    fw = max(1, sw // max(1, cols))
+
+    cells: list[pygame.Surface] = []
+    union: pygame.Rect | None = None
+    for i in range(cols):
+        x = i * fw
+        if x + fw > sw:
+            break
+        cell = sheet.subsurface(pygame.Rect(x, 0, fw, sh)).copy()
+        cells.append(cell)
+        bbox = cell.get_bounding_rect()
+        if bbox.width > 0 and bbox.height > 0:
+            union = bbox.copy() if union is None else union.union(bbox)
+
+    if not cells or union is None:
+        return []
+
+    frames: list[pygame.Surface] = []
+    for cell in cells:
+        crop = cell.subsurface(union).copy()
+        new_size = (
+            max(1, round(crop.get_width() * scale)),
+            max(1, round(crop.get_height() * scale)),
+        )
+        frames.append(pygame.transform.scale(crop, new_size))
+    return frames
+
+
+def load_male_servant_frames(
+    path: Path,
+    scale: float = SCALE,
+) -> list[pygame.Surface]:
+    """male_servant_idle.png 시트를 불러와 프레임 단위로 분할·크롭한다."""
+    if not path.exists():
+        return []
+    sheet = pygame.image.load(str(path)).convert_alpha()
+    sw, sh = sheet.get_size()
+    if sw <= 0 or sh <= 0:
+        return []
+
+    if sw >= sh and sw % sh == 0:
+        fw = sh
+    elif sw % FRAME_W == 0 and (sw // FRAME_W) >= 2:
+        fw = FRAME_W
+    else:
+        ratio = sw / max(1, sh)
+        cols = max(1, round(ratio))
+        fw = max(1, sw // cols)
+
+    cols = max(1, sw // fw)
+    raw_cells: list[pygame.Surface] = []
+    union: pygame.Rect | None = None
+    for i in range(cols):
+        x = i * fw
+        if x + fw > sw:
+            break
+        cell = sheet.subsurface(pygame.Rect(x, 0, fw, sh)).copy()
+        raw_cells.append(cell)
+        bbox = cell.get_bounding_rect()
+        if bbox.width > 0 and bbox.height > 0:
+            union = bbox.copy() if union is None else union.union(bbox)
+
+    if not raw_cells or union is None:
+        return []
+
+    frames: list[pygame.Surface] = []
+    for cell in raw_cells:
+        crop = cell.subsurface(union).copy()
+        new_size = (
+            max(1, round(crop.get_width() * scale)),
+            max(1, round(crop.get_height() * scale)),
+        )
+        frames.append(pygame.transform.scale(crop, new_size))
+    return frames
 
 
 class CharacterAnimator:
@@ -499,12 +617,9 @@ def load_gangsters_animator(
 # ==============================================================================
 # [6. 창문 눈 파티클 효과]
 # ==============================================================================
-# 배경 그림에서 "유리가 보이는 영역"만 좌표로 적어 둔다. (x0, y0, x1, y1)
-# 눈송이는 이 범위 안에서만 그려지고 바깥으로 새지 않는다.
 WINDOW_SNOW: dict[str, list[tuple[int, int, int, int]]] = {
     "lobby_a": [(512, 128, 678, 452)],
     "lobby_b": [(518, 200, 588, 458), (606, 200, 678, 458)],
-    # hall_c(만찬 홀)는 새 그림에 창문이 없어 눈 효과를 빼 두었다.
     "hall_e1": [(338, 150, 484, 470)],
     "guest_c2": [(350, 158, 478, 420)],
     "guest_room_blue": [(522, 156, 670, 422)],
@@ -514,29 +629,20 @@ WINDOW_SNOW: dict[str, list[tuple[int, int, int, int]]] = {
     "servants": [(780, 105, 890, 214)],
     "office_b": [(452, 190, 616, 458)],
     "basement": [(852, 262, 906, 318), (1196, 258, 1250, 318)],
-    # 정원 문은 실외라서 화면 전체에 눈이 내린다.
     "garden_gate": [(0, 0, 1280, 700)],
 }
 
-# 유리 반사광을 얹지 않을(= 실외) 방
 OUTDOOR_SNOW_ROOMS: set[str] = {"garden_gate"}
-
-# 성 정문 그림은 포석이 조금 낮아서 이 방만 바닥을 따로 잡는다.
 GATE_FLOOR_Y = 672
 
-# ------------------------------------------------------------------------------
-# 실외 폭설 설정 — 숫자만 바꾸면 눈발과 흐림 정도가 바뀐다.
-# ------------------------------------------------------------------------------
-BLIZZARD_DENSITY = 0.00200      # 화면 넓이당 눈송이 수
-BLIZZARD_MAX_FLAKES = 1100       # 한 화면 최대 눈송이 수 (성능 상한)
-BLIZZARD_WIND = -165.0          # 옆바람 세기 (음수 = 왼쪽으로)
-BLIZZARD_BLUR = 5               # 배경 흐림 정도 (클수록 더 흐림)
-# 성 정문 그림은 그 자체로 완성된 밤 장면이라 흐림은 끄고 옅은 안개만 남겼다.
-# (도트 그림을 흐리게 하면 돌 결이 뭉개진다)
-BLIZZARD_BLUR_TOP = 0         # 화면 위(먼 곳) 흐림 강도 0~255
-BLIZZARD_BLUR_BOTTOM = 0       # 화면 아래(가까운 곳) 흐림 강도
-BLIZZARD_HAZE_TOP = 40         # 위쪽 흰 안개 농도 0~255
-BLIZZARD_HAZE_BOTTOM = 0       # 아래쪽 흰 안개 농도
+BLIZZARD_DENSITY = 0.00200
+BLIZZARD_MAX_FLAKES = 1100
+BLIZZARD_WIND = -165.0
+BLIZZARD_BLUR = 5
+BLIZZARD_BLUR_TOP = 0
+BLIZZARD_BLUR_BOTTOM = 0
+BLIZZARD_HAZE_TOP = 40
+BLIZZARD_HAZE_BOTTOM = 0
 BLIZZARD_HAZE_COLOR = (150, 172, 208)
 
 
@@ -571,7 +677,6 @@ class WindowSnow:
             for _ in range(count):
                 depth = rng.random()
                 if blizzard:
-                    # 폭설: 훨씬 빠르고, 가까운 눈일수록 크고 진하다.
                     speed = 150.0 + 340.0 * depth
                     swing = rng.uniform(10.0, 34.0)
                     size = 1 if depth < 0.40 else (2 if depth < 0.72 else (3 if depth < 0.92 else (5 if depth < 0.985 else 9)))
@@ -583,29 +688,26 @@ class WindowSnow:
                     alpha = rng.randint(120, 225)
                 group.append(
                     [
-                        rng.uniform(0.0, float(rect.width)),                 # 0 x (창문 기준)
-                        rng.uniform(0.0, float(rect.height)),                # 1 y
-                        speed,                                               # 2 낙하 속도
-                        swing,                                               # 3 좌우 흔들림 폭
-                        rng.uniform(0.8, 2.1),                               # 4 흔들림 주기
-                        rng.uniform(0.0, math.tau),                          # 5 위상
-                        size,                                                # 6 크기
-                        alpha,                                               # 7 투명도
+                        rng.uniform(0.0, float(rect.width)),
+                        rng.uniform(0.0, float(rect.height)),
+                        speed,
+                        swing,
+                        rng.uniform(0.8, 2.1),
+                        rng.uniform(0.0, math.tau),
+                        size,
+                        alpha,
                     ]
                 )
             self.flakes.append(group)
-            # 폭설은 화면 전체라서 중간 레이어 없이 화면에 바로 찍는다(더 가볍다).
             self.layers.append(None if blizzard else pygame.Surface(rect.size, pygame.SRCALPHA))
 
     def _sprite(self, size: int, alpha: int) -> pygame.Surface:
-        """눈송이 한 알을 미리 만들어 두고 재사용한다(알파 단계는 묶어서 캐시)."""
         step = max(1, alpha // 26)
         key = (size, step)
         surf = self._sprites.get(key)
         if surf is None:
             col = (240, 248, 255, min(255, step * 26 + 13))
             if size >= 3:
-                # 가까운 눈은 둥글고 큼직하게, 가장자리는 옅게
                 surf = pygame.Surface((size, size), pygame.SRCALPHA)
                 r = size / 2.0
                 pygame.draw.circle(surf, (*col[:3], max(30, col[3] // 3)), (r, r), r)
@@ -631,7 +733,6 @@ class WindowSnow:
                     f[0] -= rect.width + 6.0
 
     def draw(self, screen: pygame.Surface, cam_x: int = 0, depth: str = "all") -> None:
-        """depth: "far" = 인물 뒤에 깔 작은 눈, "near" = 인물 앞을 지나는 큰 눈, "all" = 전부."""
         for rect, group, layer in zip(self.rects, self.flakes, self.layers):
             screen_x = rect.x - cam_x
             if screen_x > WIDTH or screen_x + rect.width < 0:
@@ -666,7 +767,6 @@ class WindowSnow:
 
 
 def create_window_snow(room: RoomData) -> WindowSnow | None:
-    """방 하나에 대한 눈 파티클 레이어를 만든다. 창문이 없으면 None."""
     if not room.windows:
         return None
     seed = sum(ord(ch) for ch in room.room_id)
@@ -686,57 +786,19 @@ def create_window_snow(room: RoomData) -> WindowSnow | None:
 # ==============================================================================
 # [7. 시나리오 기반 단서 카탈로그]
 # ==============================================================================
-CASTLE_CLUE_CATALOG: dict[str, ClueData] = {
-    "clue_test_01": ClueData(
-        clue_id="clue_test_01",
-        title="독이 묻은 은잔",
-        summary="로비 바닥에 떨어진 은잔에서 하녀들이 다루는 희귀 약초 독 성분이 검출되었다.",
-        found_at="로비 A (성채 입구)",
-        image_file="clue_chalice.png",
-    ),
-    "clue_cyanide_ledger": ClueData(
-        clue_id="clue_cyanide_ledger",
-        title="조작된 약품 장부",
-        summary="주방 약초 보관 기록과 은잔의 독 성분을 연결해 의도적인 바꿔치기 정황을 확보했다.",
-        found_at="초지능 추론 (주방)",
-        image_file="clue_ledger.png",
-    ),
-    "clue_broken_pendant": ClueData(
-        clue_id="clue_broken_pendant",
-        title="하녀의 깨진 펜던트",
-        summary="대연회장 만찬 탁자 아래에서 발견된 펜던트. 피해자에게 원한을 품은 정황이 담겨 있다.",
-        found_at="대연회장 (만찬 홀)",
-        image_file="clue_pendant.png",
-    ),
-    "clue_secret_room_key": ClueData(
-        clue_id="clue_secret_room_key",
-        title="비밀 서재 및 지하실 봉인 해제",
-        summary="단서들을 연결해 비밀 서재와 비밀 지하실로 이어지는 잠금 장치의 단서를 확보했다.",
-        found_at="초지능 추론 (자작의 집무실)",
-        image_file="clue_key.png",
-    ),
-    "clue_true_mastermind": ClueData(
-        clue_id="clue_true_mastermind",
-        title="진짜 흑막의 밀서",
-        summary="비밀 지하실에서 발견한 밀서. 하녀는 배후 세력에게 속아 소모품으로 이용당한 것이었다!",
-        found_at="비밀 지하실",
-        image_file="clue_letter.png",
-    ),
-}
+CASTLE_CLUE_CATALOG: dict[str, ClueData] = {}
 
 
 # ==============================================================================
 # [8. 배경 그림 속 문 위치] - (x0, y0, x1, y1), 1280x720 기준
 # ==============================================================================
-# 각 값은 배경 그림에서 실제 문(또는 계단·아치)이 그려진 자리다.
-# 흰 상자는 그리지 않고, 이 범위에 들어서면 [W / ↑] 안내만 뜬다.
-# 위치를 손보고 싶으면 이 표의 숫자만 고치면 된다.
 DOOR_RECTS: dict[str, tuple[int, int, int, int]] = {
     "door_lobby_a_to_garden": (40, 120, 252, 648),
     "door_lobby_b_storage": (85, 250, 232, 648),
     "door_lobby_c_to_servants": (504, 212, 688, 648),
-    # 새 연회장 서쪽 그림의 아치 문 (돌테까지 포함)
     "door_hall_w_to_kitchen": (150, 215, 385, 648),
+    "door_hall_x_to_hall_y": (885, 420, 1250, 655),
+    "door_hall_y_to_hall_x": (0, 420, 306, 655),
     "door_hall_e1_to_office_a": (848, 205, 1060, 648),
     "door_hall_e2_to_guest_c1": (364, 215, 508, 648),
     "door_guest_c1_to_blue": (850, 208, 1058, 648),
@@ -752,7 +814,6 @@ DOOR_RECTS: dict[str, tuple[int, int, int, int]] = {
     "door_office_a_to_hall_e1": (28, 180, 296, 648),
     "door_office_a_to_office_b": (360, 160, 626, 648),
     "door_office_b_to_office_a": (0, 240, 150, 648),
-    # 성 정문 그림의 나무문 (아치 돌테까지 포함)
     "door_garden_to_lobby_a": (706, 318, 932, 672),
 }
 
@@ -771,56 +832,120 @@ def spawn_at(center_x: float) -> float:
 # ==============================================================================
 # [9. 중세 성채 맵 데이터 생성 함수]
 # ==============================================================================
-# 방 연결 (←→ 는 화면 끝 좌우 이동, ↕ 는 문)
-#
-#   garden_gate ↕ lobby_a ←→ lobby_b ←→ lobby_c ←→ hall_w ←→ hall_c ←→ hall_e1 ←→ hall_e2
-#                             ↕ 창고         ↕ servants   ↕ kitchen        ↕ office_a    ↕ guest_c1
-#                            (잠김)
-#   guest_c1 ←→ guest_c2 ←→ guest_c3   (각각 1·2·3호 객실 문)
-#   kitchen ↕ basement (잠김)           office_a ↕ office_b (잠김)
-# ==============================================================================
 def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomData]:
-    prop_w, prop_h = 46, 46
     has_display = pygame.display.get_init() and pygame.display.get_surface() is not None
 
     def bg(filename: str) -> pygame.Surface | None:
         return load_room_background(filename, WIDTH, allow_tile=False) if has_display else None
 
-    def icon(filename: str, height: int | None = None, width: int | None = None):
-        """조사 오브젝트 아이콘 + 근접 시 깔아줄 테두리를 함께 만들어 준다."""
-        if not has_display:
-            return {}
-        surf = load_prop_icon(filename, height=height, width=width)
-        if surf is None:
-            return {}
-        return {"icon": surf, "icon_outline": make_icon_outline(surf)}
+    maid_frames: list[pygame.Surface] = []
+    male_servant_frames: list[pygame.Surface] = []
+    noble_female_1_frames: list[pygame.Surface] = []
+    noble_female_2_frames: list[pygame.Surface] = []
+    noble_male_1_frames: list[pygame.Surface] = []
+    noble_male_2_frames: list[pygame.Surface] = []
+
+    if has_display:
+        maid_frames = load_maid_extra_frames(
+            CHARACTER_DIR / "Maid_extra_idle.png",
+            cols=10,
+            scale=SCALE,
+        )
+        male_servant_frames = load_male_servant_frames(
+            CHARACTER_DIR / "male_servant_idle.png",
+            scale=SCALE,
+        )
+        noble_female_1_frames = load_maid_extra_frames(
+            CHARACTER_DIR / "Noble_female_extra_idle.png",
+            cols=10,
+            scale=SCALE,
+        )
+        noble_female_2_frames = load_maid_extra_frames(
+            CHARACTER_DIR / "Noble_female_extra_2_idle.png",
+            cols=10,
+            scale=SCALE,
+        )
+        noble_male_1_frames = load_maid_extra_frames(
+            CHARACTER_DIR / "Noble_male_extra_idle.png",
+            cols=10,
+            scale=SCALE,
+        )
+        noble_male_2_frames = load_maid_extra_frames(
+            CHARACTER_DIR / "Noble_male_extra_2_idle.png",
+            cols=10,
+            scale=SCALE,
+        )
+
+    def make_maid(
+        npc_id: str,
+        x: float,
+        facing: str = "left",
+        lines: list[DialogueLine] | None = None,
+        name: str = "하녀",
+    ) -> NpcData:
+        anim = None
+        if has_display and maid_frames:
+            anim = CharacterAnimator({"idle": (maid_frames, 0.14)})
+            anim.set_state("idle", facing)
+        return NpcData(
+            npc_id=npc_id,
+            name=name,
+            x=x,
+            facing=facing,
+            character_name="maid_extra",
+            lines=lines or [],
+            animator=anim,
+        )
+
+    def make_male_servant(
+        npc_id: str,
+        x: float,
+        facing: str = "left",
+        lines: list[DialogueLine] | None = None,
+        name: str = "하인",
+    ) -> NpcData:
+        anim = None
+        if has_display and male_servant_frames:
+            anim = CharacterAnimator({"idle": (male_servant_frames, 0.14)})
+            anim.set_state("idle", facing)
+        return NpcData(
+            npc_id=npc_id,
+            name=name,
+            x=x,
+            facing=facing,
+            character_name="male_servant",
+            lines=lines or [],
+            animator=anim,
+        )
+
+    def make_noble_extra(
+        npc_id: str,
+        frames: list[pygame.Surface],
+        character_name: str,
+        x: float,
+        facing: str = "left",
+        lines: list[DialogueLine] | None = None,
+        name: str = "귀족",
+    ) -> NpcData:
+        anim = None
+        if has_display and frames:
+            anim = CharacterAnimator({"idle": (frames, 0.14)})
+            anim.set_state("idle", facing)
+        return NpcData(
+            npc_id=npc_id,
+            name=name,
+            x=x,
+            facing=facing,
+            character_name=character_name,
+            lines=lines or [],
+            animator=anim,
+        )
 
     def windows_of(room_id: str) -> list[pygame.Rect]:
         return [
             pygame.Rect(x0, y0, x1 - x0, y1 - y0)
             for x0, y0, x1, y1 in WINDOW_SNOW.get(room_id, [])
         ]
-
-    puzzle_office_b = PuzzleTrigger(
-        puzzle_id="puzzle_office_b_locked",
-        required_clues=["clue_test_01", "clue_broken_pendant"],
-        reward_clue_id="clue_secret_room_key",
-        unlocks_door_id="door_office_a_to_office_b",
-        title="초지능 추론 : 비밀 서재 봉인 해제",
-    )
-    puzzle_basement = PuzzleTrigger(
-        puzzle_id="puzzle_basement_secret",
-        required_clues=["clue_secret_room_key"],
-        reward_clue_id=None,
-        unlocks_door_id="door_kitchen_to_basement",
-        title="초지능 추론 : 비밀 지하실 해독",
-    )
-    puzzle_kitchen_poison = PuzzleTrigger(
-        puzzle_id="puzzle_evidence_poison",
-        required_clues=["clue_test_01"],
-        reward_clue_id="clue_cyanide_ledger",
-        title="초지능 추론 : 독극물 출처 규명",
-    )
 
     def room(room_id: str, name: str, **kwargs) -> CastleRoomData:
         outdoor = room_id in OUTDOOR_SNOW_ROOMS
@@ -831,18 +956,16 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
             room_id=room_id,
             name=name,
             bg_color=(28, 26, 32),
-            floor_y=kwargs.pop("floor_y", floor_y),   # 방마다 바닥 높이를 따로 줄 수 있다
+            floor_y=kwargs.pop("floor_y", floor_y),
             bg_image=background,
             world_w=WIDTH,
             windows=windows_of(room_id),
             outdoor=outdoor,
+            props=[],
             **kwargs,
         )
 
     return {
-        # ----------------------------------------------------------------------
-        # 성채 입구 로비 (좌 -> 우)
-        # ----------------------------------------------------------------------
         "lobby_a": room(
             "lobby_a",
             "로비 A (성채 입구)",
@@ -852,25 +975,8 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
                     door_id="door_lobby_a_to_garden",
                     rect=door_rect("door_lobby_a_to_garden"),
                     target_room_id="garden_gate",
-                    spawn_x=spawn_at(819.0),      # 성 정문 바로 앞으로 나온다
+                    spawn_x=spawn_at(819.0),
                     label="성 밖(정원 문)으로 나가기 [W / ↑]",
-                ),
-            ],
-            props=[
-                PropData(
-                    prop_id="prop_lobby_cup",
-                    label="바닥에 떨어진 은잔",
-                    rect=pygame.Rect(900, floor_y - prop_h, prop_w, prop_h),
-                    prompt="바닥에 떨어진 은잔 조사 [E]",
-                    clue_id="clue_test_01",
-                    scroll_style="parchment",
-                    interact_anim="inspect",
-                    lines=[
-                        DialogueLine("prop", "붉은 양탄자 위에 쓰러진 은잔에서 기묘한 푸른빛 액체 흔적이 보인다."),
-                        DialogueLine("player", "이 냄새는... 하녀들이 다루는 희귀 약초 독이 섞여 있군. 중요한 첫 단서다."),
-                    ],
-                    # 16px 그림이라 정확히 5배(75)로 키워야 픽셀이 고르게 떨어진다.
-                    **icon("silver_chalice.png", height=75),
                 ),
             ],
         ),
@@ -879,6 +985,24 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
             "로비 B",
             exit_left="lobby_a",
             exit_right="lobby_c",
+            npcs=[
+                make_male_servant(
+                    "servant_lobby_b",
+                    x=710.0,
+                    facing="right",
+                    lines=[
+                        DialogueLine("npc", "'현관 빗장을 점검해 두었습니다.'"),
+                    ],
+                ),
+                make_maid(
+                    "maid_lobby_b",
+                    x=840.0,
+                    facing="left",
+                    lines=[
+                        DialogueLine("npc", "'눈보라가 거세서 손님분들 외출이 모두 막혔습니다.'"),
+                    ],
+                ),
+            ],
             doors=[
                 DoorData(
                     door_id="door_lobby_b_storage",
@@ -906,14 +1030,21 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
                 ),
             ],
         ),
-        # ----------------------------------------------------------------------
-        # 대연회장 (서쪽 - 만찬 홀 - 동쪽 - 동쪽 끝)
-        # ----------------------------------------------------------------------
         "hall_w": room(
             "hall_w",
-            "대연회장 서쪽 (문장 깃발)",
+            "대연회장 서쪽 (벽난로)",
             exit_left="lobby_c",
             exit_right="hall_c",
+            npcs=[
+                make_male_servant(
+                    "servant_hall_w",
+                    x=440.0,
+                    facing="right",
+                    lines=[
+                        DialogueLine("npc", "'벽난로 장작은 넉넉히 옮겨 두었습니다.'"),
+                    ],
+                ),
+            ],
             doors=[
                 DoorData(
                     door_id="door_hall_w_to_kitchen",
@@ -928,29 +1059,97 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
             "hall_c",
             "대연회장 (만찬 홀)",
             exit_left="hall_w",
-            exit_right="hall_e1",
-            props=[
-                PropData(
-                    prop_id="prop_hall_c_pendant",
-                    label="깨진 은빛 펜던트",
-                    # 새 그림의 둥근 만찬 탁자(490~790) 바로 왼쪽 바닥
-                    rect=pygame.Rect(420, floor_y - prop_h, prop_w, prop_h),
-                    prompt="만찬 탁자 아래의 은빛 펜던트 조사 [E]",
-                    clue_id="clue_broken_pendant",
-                    scroll_style="parchment",
-                    interact_anim="inspect",
+            exit_right="hall_x",
+            npcs=[
+                make_noble_extra(
+                    "noble_female_extra_1",
+                    frames=noble_female_1_frames,
+                    character_name="noble_female_extra",
+                    x=360.0,
+                    facing="right",
+                    name="귀족 여성 1",
                     lines=[
-                        DialogueLine("prop", "깨진 은빛 펜던트 안쪽에 하녀의 가족 초상화와 원망 섞인 글귀가 남아 있다."),
-                        DialogueLine("player", "너무 노골적으로 떨어져 있군... 마치 누군가 일부러 남긴 단서 같아."),
+                        DialogueLine("npc", "'연회 와인이 돌자마자 분위기가 싸늘해졌어요.'"),
                     ],
-                    **icon("pendant.png", height=58),
+                ),
+                make_noble_extra(
+                    "noble_male_extra_1",
+                    frames=noble_male_1_frames,
+                    character_name="noble_male_extra",
+                    x=445.0,
+                    facing="left",
+                    name="귀족 남성 1",
+                    lines=[
+                        DialogueLine("npc", "'마크로프트 자작이 쓰러진 뒤로 모두 입을 다물고 있습니다.'"),
+                    ],
+                ),
+                make_noble_extra(
+                    "noble_male_extra_2",
+                    frames=noble_male_2_frames,
+                    character_name="noble_male_extra_2",
+                    x=820.0,
+                    facing="right",
+                    name="귀족 남성 2",
+                    lines=[
+                        DialogueLine("npc", "'문밖은 폭설이라 당분간 아무도 성을 나설 수 없겠군.'"),
+                    ],
+                ),
+                make_noble_extra(
+                    "noble_female_extra_2",
+                    frames=noble_female_2_frames,
+                    character_name="noble_female_extra_2",
+                    x=905.0,
+                    facing="left",
+                    name="귀족 여성 2",
+                    lines=[
+                        DialogueLine("npc", "'방금 전까지도 여기저기서 잔을 부딪치며 웃고 있었는데...'"),
+                    ],
+                ),
+            ],
+        ),
+        "hall_x": room(
+            "hall_x",
+            "대연회장 동쪽 (상층 계단)",
+            exit_left="hall_c",
+            exit_right="hall_e1",
+            doors=[
+                DoorData(
+                    door_id="door_hall_x_to_hall_y",
+                    rect=door_rect("door_hall_x_to_hall_y"),
+                    target_room_id="hall_y",
+                    spawn_x=spawn_at(150.0),
+                    label="계단을 올라 연단으로 [W / ↑]",
+                ),
+            ],
+        ),
+        "hall_y": room(
+            "hall_y",
+            "대연회장 상층 (연단)",
+            exit_left="hall_x",
+            floor_profile=[
+                (0.0, 612.0),
+                (212.0, 612.0),
+                (260.0, float(floor_y)),
+                (632.0, float(floor_y)),
+                (684.0, 615.0),
+                (1088.0, 615.0),
+                (1140.0, float(floor_y)),
+                (1280.0, float(floor_y)),
+            ],
+            doors=[
+                DoorData(
+                    door_id="door_hall_y_to_hall_x",
+                    rect=door_rect("door_hall_y_to_hall_x"),
+                    target_room_id="hall_x",
+                    spawn_x=spawn_at(1035.0),
+                    label="계단을 내려가기 [W / ↑]",
                 ),
             ],
         ),
         "hall_e1": room(
             "hall_e1",
             "대연회장 동쪽 (집무실 통로)",
-            exit_left="hall_c",
+            exit_left="hall_x",
             exit_right="hall_e2",
             doors=[
                 DoorData(
@@ -976,14 +1175,21 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
                 ),
             ],
         ),
-        # ----------------------------------------------------------------------
-        # 객실 복도 1~3 과 객실 3개
-        # ----------------------------------------------------------------------
         "guest_c1": room(
             "guest_c1",
             "객실 복도 1",
             exit_left="hall_e2",
             exit_right="guest_c2",
+            npcs=[
+                make_maid(
+                    "maid_guest_c1",
+                    x=560.0,
+                    facing="right",
+                    lines=[
+                        DialogueLine("npc", "'1호 객실은 마크로프트 자작님께서 머무시던 곳입니다.'"),
+                    ],
+                ),
+            ],
             doors=[
                 DoorData(
                     door_id="door_guest_c1_to_blue",
@@ -999,6 +1205,16 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
             "객실 복도 2",
             exit_left="guest_c1",
             exit_right="guest_c3",
+            npcs=[
+                make_male_servant(
+                    "servant_guest_c2",
+                    x=640.0,
+                    facing="left",
+                    lines=[
+                        DialogueLine("npc", "'복도 쪽 램프 기름은 방금 갈아 끼웠습니다.'"),
+                    ],
+                ),
+            ],
             doors=[
                 DoorData(
                     door_id="door_guest_c2_to_green",
@@ -1013,6 +1229,17 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
             "guest_c3",
             "객실 복도 3",
             exit_left="guest_c2",
+            exit_right="guest_room_red",
+            npcs=[
+                make_maid(
+                    "maid_guest_c3",
+                    x=780.0,
+                    facing="left",
+                    lines=[
+                        DialogueLine("npc", "'객실 복도 쪽은 소란이 잦아든 뒤로 계속 조용했습니다.'"),
+                    ],
+                ),
+            ],
             doors=[
                 DoorData(
                     door_id="door_guest_c3_to_red",
@@ -1062,12 +1289,28 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
                 ),
             ],
         ),
-        # ----------------------------------------------------------------------
-        # 주방 · 하인 숙소 · 비밀 지하실
-        # ----------------------------------------------------------------------
         "kitchen": room(
             "kitchen",
             "주방",
+            npcs=[
+                make_maid(
+                    "maid_kitchen_clue",
+                    x=445.0,
+                    facing="right",
+                    lines=[
+                        DialogueLine("npc", "'연회 중에 깨진 유리잔들을 모아둔 것입니다.'"),
+                        DialogueLine("npc", "'잘 기억이 나지 않습니다.. 아, 하녀 한 명이 잔을 깨뜨려 혼났던 것 같습니다.'"),
+                    ],
+                ),
+                make_maid(
+                    "maid_kitchen_prep",
+                    x=1015.0,
+                    facing="left",
+                    lines=[
+                        DialogueLine("npc", "'연회 음식을 치우느라 주방이 한바탕 정신이 없었습니다.'"),
+                    ],
+                ),
+            ],
             doors=[
                 DoorData(
                     door_id="door_kitchen_to_basement",
@@ -1076,8 +1319,7 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
                     spawn_x=spawn_at(225.0),
                     label="비밀 지하실로 내려가기 [W / ↑]",
                     locked=True,
-                    locked_label="비밀 지하실 — 초지능 해제 필요 [W / ↑]",
-                    puzzle_trigger=puzzle_basement,
+                    locked_label="비밀 지하실 — 잠겨 있음 [W / ↑]",
                 ),
                 DoorData(
                     door_id="door_kitchen_to_hall_w",
@@ -1087,26 +1329,11 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
                     label="대연회장으로 돌아가기 [W / ↑]",
                 ),
             ],
-            props=[
-                PropData(
-                    prop_id="prop_kitchen_herbs",
-                    label="약초 보관대",
-                    rect=pygame.Rect(975, floor_y - prop_h, prop_w, prop_h),
-                    prompt="초지능 추론 : 약초 보관대 조사 [E]",
-                    scroll_style="gold",
-                    interact_anim="deduce",
-                    lines=[
-                        DialogueLine("prop", "약품 보관 장부 일부가 불에 그을린 채 찢어져 있다."),
-                        DialogueLine("player", "은잔에서 검출된 독 성분의 출처를 초지능으로 역추적해 보자!"),
-                    ],
-                    puzzle_trigger=puzzle_kitchen_poison,
-                    **icon("herb_book.png", height=74),
-                ),
-            ],
         ),
         "servants": room(
             "servants",
             "하인 숙소",
+            npcs=[],
             doors=[
                 DoorData(
                     door_id="door_servants_to_lobby_c",
@@ -1129,27 +1356,7 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
                     label="주방으로 돌아가기 [W / ↑]",
                 ),
             ],
-            props=[
-                PropData(
-                    prop_id="prop_basement_letter",
-                    label="붉은 인장 서신",
-                    rect=pygame.Rect(690, floor_y - prop_h, prop_w, prop_h),
-                    prompt="밀봉된 붉은 인장 서신 조사 [E]",
-                    clue_id="clue_true_mastermind",
-                    scroll_style="parchment",
-                    interact_anim="inspect",
-                    lines=[
-                        DialogueLine("prop", "'하녀의 원한을 부추겨 자작을 제거하고 모든 죄를 뒤집어씌워라.'"),
-                        DialogueLine("player", "역시 단순한 원한 살인이 아니었어! 배후 세력의 결정적 증거를 손에 넣었다!"),
-                    ],
-                    # 64px 그림이라 원본 크기 그대로 두면 배경과 결이 맞는다.
-                    **icon("sealed_letter.png", height=57),
-                ),
-            ],
         ),
-        # ----------------------------------------------------------------------
-        # 자작의 집무실 · 비밀 서재
-        # ----------------------------------------------------------------------
         "office_a": room(
             "office_a",
             "자작의 집무실",
@@ -1168,8 +1375,7 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
                     spawn_x=spawn_at(200.0),
                     label="비밀 서재로 이동 [W / ↑]",
                     locked=True,
-                    locked_label="책장 뒤 비밀 서재 — 초지능 해제 필요 [W / ↑]",
-                    puzzle_trigger=puzzle_office_b,
+                    locked_label="책장 뒤 비밀 서재 — 잠겨 있음 [W / ↑]",
                 ),
             ],
         ),
@@ -1186,13 +1392,10 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
                 ),
             ],
         ),
-        # ----------------------------------------------------------------------
-        # 성 밖 정원 문 (폭설로 고립)
-        # ----------------------------------------------------------------------
         "garden_gate": room(
             "garden_gate",
             "성 정문 (폭설로 고립됨)",
-            floor_y=GATE_FLOOR_Y,          # 성 정문 그림의 포석 높이
+            floor_y=GATE_FLOOR_Y,
             doors=[
                 DoorData(
                     door_id="door_garden_to_lobby_a",
@@ -1200,23 +1403,6 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
                     target_room_id="lobby_a",
                     spawn_x=spawn_at(146.0),
                     label="성채 안으로 들어가기 [W / ↑]",
-                ),
-            ],
-            props=[
-                PropData(
-                    prop_id="prop_frozen_gate",
-                    label="성벽 아래 쌓인 눈",
-                    # 눈더미는 배경 그림에 이미 그려져 있다. 그 앞에 조사 지점만 둔다.
-                    rect=pygame.Rect(180, GATE_FLOOR_Y - prop_h, prop_w, prop_h),
-                    prompt="쌓인 눈 살펴보기 [E]",
-                    scroll_style="parchment",
-                    interact_anim="action",
-                    visible=False,
-                    lines=[
-                        DialogueLine("prop", "성벽 아래로 눈이 무릎 높이까지 쌓였다. 치운 흔적도, 밟고 지나간 자국도 없다."),
-                        DialogueLine("player", "벌써 이렇게 눈이 쌓이다니… 이틀 사이에 드나든 사람은 아무도 없었다는 뜻이군."),
-                        DialogueLine("player", "진범은 아직 이 성 안에 있다."),
-                    ],
                 ),
             ],
         ),
