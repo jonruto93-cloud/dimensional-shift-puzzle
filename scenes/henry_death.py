@@ -37,6 +37,7 @@ DEFAULT_MAP_DIR = BASE_DIR / "assets" / "map" / "rooms"
 DEFAULT_CHAR_DIR = BASE_DIR / "assets" / "characters"
 
 
+# [AI: Claude] 시작 - 김병준: HenryDeathScene - 헨리 마크로프트 시신 발견 씬 연출 및 대사/사운드 연동
 class CharacterMotion:
     """대기(idle)와 걷기(walk) 프레임을 관리하고 이동 중 walk 모션을 재생한다."""
 
@@ -510,4 +511,4 @@ if __name__ == "__main__":
         scene.draw(screen)
         pygame.display.flip()
 
-    pygame.quit()
+    pygame.quit()# [AI] 끝

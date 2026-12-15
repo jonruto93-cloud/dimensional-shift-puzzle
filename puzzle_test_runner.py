@@ -18,6 +18,7 @@ from super_intellect_puzzle import (
 # ==============================================================================
 # [단독 테스트용 샘플 데이터] - 삭제해도 기존 게임에 영향 없음
 # ==============================================================================
+# [AI: Gemini] 시작 - 홍준서: 초지능 추론 퍼즐 단독 테스트 러너 및 샘플 스펙 구성
 SAMPLE_SCAN_EVIDENCE = SuperIntellectSpec(
     puzzle_id="scan_evidence_poison",
     title="초지능 분석 : 서재의 독극물 사건",
@@ -272,3 +273,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+# [AI] 끝

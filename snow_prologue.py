@@ -136,9 +136,12 @@ class StageDef:
     fallback_color: tuple[int, int, int]
     is_final_gate: bool = False
     haze_strength: int = 0
+    # [AI: Claude] 시작 - 김병준: StageDef.card_image 필드
     card_image: str = ""
+    # [AI] 끝
 
 
+# [AI: Claude] 시작 - 김병준: build_stage_defs() - 하인이 성 앞 길 → 정원 → 성 정문 문 앞까지 안내하는 스테이지 구성
 def build_stage_defs() -> list[StageDef]:
     """하인이 성 앞 길 → 정원 → 성 정문 문 앞까지 안내하는 구성."""
     approach = StageDef(
@@ -195,11 +198,13 @@ def build_stage_defs() -> list[StageDef]:
         card_image="card_gate.png",
     )
     return [approach, garden, gate]
+# [AI] 끝
 
 
 # ==============================================================================
 # [시차 배경 레이어 & 눈 효과]
 # ==============================================================================
+# [AI: Claude] 시작 - 김병준: ParallaxLayer, SnowField - 설산/설원 시차 배경 및 눈 파티클 효과
 class ParallaxLayer:
     def __init__(self, image: pygame.Surface, factor: float, opaque: bool, mirror: bool = True) -> None:
         self.factor = factor
@@ -269,11 +274,13 @@ class SnowField:
             size = 1 + int(depth * 3.2)
             color = self.far_color if depth < 0.45 else self.near_color
             pygame.draw.rect(screen, color, (int(x), int(y), size, size))
+# [AI] 끝
 
 
 # ==============================================================================
 # [성 정문 안내 프롤로그 씬]
 # ==============================================================================
+# [AI: Gemini] 시작 - 홍준서: SnowPrologueScene - 프롤로그 스테이지/페이즈 전환·대화·렌더링 통합
 class SnowPrologueScene:
     def __init__(
         self,
@@ -691,6 +698,7 @@ class SnowPrologueScene:
 
         if not self.stage.is_final_gate and self.px >= self.stage.world_w - 175.0:
             self._start_fade_out("next")
+    # [AI] 끝
 
     def _update_world(self, dt: float, allow_input: bool) -> None:
         move = 0.0
@@ -757,6 +765,7 @@ class SnowPrologueScene:
             self._was_offscreen = False
             self.call_typewriter.reset()
 
+    # [AI: Gemini] 시작 - 홍준서: SnowPrologueScene - 말풍선 앵커·배경/경비병/페이드 렌더링 통합
     def _is_servant_offscreen(self) -> str | None:
         if not self.servant_visible:
             return None
@@ -907,7 +916,9 @@ class SnowPrologueScene:
             return
         self._fade_surf.set_alpha(int(255 * amount))
         screen.blit(self._fade_surf, (0, 0))
+    # [AI] 끝
 
+    # [AI: Claude] 시작 - 김병준: _card_background() - 타이틀 카드 배경 이미지 로딩/캐싱/음영 처리
     def _card_background(self, filename: str) -> pygame.Surface | None:
         if not filename:
             return None
@@ -921,7 +932,9 @@ class SnowPrologueScene:
                 img.blit(shade, (0, 0))
             self._card_bgs[filename] = img
         return self._card_bgs[filename]
+    # [AI] 끝
 
+    # [AI: Claude] 시작 - 김병준: _draw_title_card() - 타이틀 카드 렌더링 (배경 이미지, 타이틀, 부제목, 페이드인/아웃)
     def _draw_title_card(
         self,
         screen: pygame.Surface,
@@ -948,7 +961,9 @@ class SnowPrologueScene:
         line.set_alpha(int(255 * k))
         screen.blit(line, (cx - 210, cy + 12))
         screen.blit(sub_surf, (cx - sub_surf.get_width() // 2, cy + 30))
+    # [AI] 끝
 
+    # [AI: Gemini] 시작 - 홍준서: SnowPrologueScene - 위치 태그 및 하단 조작 힌트 렌더링
     def _draw_location_tag(self, screen: pygame.Surface) -> None:
         if self.stage_time > 5.0:
             return
@@ -979,3 +994,4 @@ class SnowPrologueScene:
         x = WIDTH // 2 - main.get_width() // 2
         screen.blit(shadow, (x + 1, HEIGHT - 39))
         screen.blit(main, (x, HEIGHT - 40))
+    # [AI] 끝

@@ -8,6 +8,7 @@ DEFAULT_CHARS_PER_SEC = 22.0  # 초당 출력 글자 수(숫자를 줄이면 더
 MIN_SPEECH_TOP_Y = 84         # 상단 HUD와 겹치지 않도록 확보하는 최소 y 좌표
 
 
+# [AI: Gemini] 시작 - 홍준서: UITheme, TypewriterState, wrap_text, draw_speech_box - 공통 말풍선·타이핑·독백 UI 모듈
 class UITheme:
     """게임 UI의 공통 디자인 설정"""
 
@@ -216,3 +217,4 @@ def draw_speech_box(
         text_surface = font.render(line, True, effective_text_color)
         screen.blit(text_surface, (box_x + padding_x, text_y))
         text_y += line_height
+# [AI] 끝

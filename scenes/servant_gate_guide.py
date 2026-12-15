@@ -25,6 +25,7 @@ from castle_map_data import (
 from ui.dialogue import TypewriterState, UITheme, draw_speech_box
 
 
+# [AI: Gemini] 시작 - 홍준서: ServantGuideScene - 성문 하인 안내 씬 컨트롤러 및 설원 배경 이동/대사 라우터
 class GuideArea(Enum):
     APPROACH_ROAD = auto()  # 성 앞 길
     GARDEN = auto()         # 정원
@@ -848,4 +849,4 @@ class ServantGuideScene:
 
         if self.fade_alpha > 1.0:
             self._fade_surf.set_alpha(int(max(0.0, min(255.0, self.fade_alpha))))
-            screen.blit(self._fade_surf, (0, 0))
+            screen.blit(self._fade_surf, (0, 0))# [AI] 끝

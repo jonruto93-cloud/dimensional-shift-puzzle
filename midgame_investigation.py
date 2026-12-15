@@ -127,6 +127,7 @@ ALL_KNOWN_CLUE_DETAILS: dict[str, dict[str, str]] = {
 }
 
 
+# [AI: Gemini] 시작 - 홍준서: EARLY_CLUE_DEFINITIONS, 동적 퍼즐 로더, LockedBagDeductionPuzzle, LetterboxRoomOverlay - 중반 밀서함/잠긴 가방 퍼즐 모듈 및 모달 UI
 def _load_early_clue_definitions() -> dict[str, dict[str, str]]:
     merged: dict[str, dict[str, str]] = {k: dict(v) for k, v in ALL_KNOWN_CLUE_DETAILS.items()}
     try:
@@ -429,6 +430,7 @@ class LetterboxRoomOverlay:
 
 
 def build_opening_monologue() -> list[InvestigationLine]:
+# [AI] 끝
     return [
         InvestigationLine(
             "philip",
@@ -586,10 +588,11 @@ def build_default_spots() -> list[InvestigationSpot]:
             hide_until_unlocked=False,
             is_puzzle_spot=True,
             lines=[
-                InvestigationLine("philip", "필립", "...잠긴 가방을 열었군. 밀서함 속 밀서와 함께 예상치 못한 기록이 들어 있었어.", is_monologue=True),
-                InvestigationLine("philip", "필립", "마치... 처음부터 모든 판이 짜여 있던 것처럼 기록되어 있어.", is_monologue=True),
-                InvestigationLine("philip", "필립", "악덕 귀족이라던 소문도, 클라라가 독을 쥐게 된 경위도... 진실은 전혀 다른 곳에 있었군!", is_monologue=True),
-                InvestigationLine("philip", "필립", "이 성의 가면 뒤에 숨겨진 진짜 얼굴이 드러나기 시작했어. 여기서 데모는 일단락이군.", is_monologue=True),
+                InvestigationLine("philip", "필립", "열렸군.", is_monologue=True),
+                InvestigationLine("philip", "필립", "이건... 헨리 마크로프트의 밀서인가..? 어째서 머서 자작의 집무실에 이게...", is_monologue=True),
+                InvestigationLine("philip", "필립", "...! 이건 머서 자작과 바스커 후작의 뒤를 캐고 다니던 건가..", is_monologue=True),
+                InvestigationLine("philip", "필립", "자세한 내용은 없군, 하지만 이걸로 수상한 놈들이 정해졌다.", is_monologue=True),
+                InvestigationLine("philip", "필립", "머서 자작과 바스커 후작... 어떤 관계인 지 자세하게 알아봐야겠어.", is_monologue=True),
             ],
         ),
     ]
@@ -613,6 +616,7 @@ def _wrap_korean_text(text: str, font: pygame.font.Font, max_w: int) -> list[str
     return lines
 
 
+# [AI: Gemini] 시작 - 홍준서: MidgameInvestigationController - 중반 수사 씬 연동 어댑터, 씬 전환/페이드 컨트롤러 및 UI 모달 연동
 class MidgameInvestigationController:
     """
     2차 자유 수사 컨트롤러.
@@ -1684,6 +1688,7 @@ class MidgameInvestigationController:
             txt = self.font.render(label, True, (255, 246, 216) if is_sel else (220, 226, 238))
             screen.blit(txt, txt.get_rect(center=rect.center))
 
+# [AI] 끝
     def draw(self, screen: pygame.Surface) -> None:
         room = self.current_room
         cam_x = int(self.camera_x)

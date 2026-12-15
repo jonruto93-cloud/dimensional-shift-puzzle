@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pygame
 
+# [AI: Claude] 시작 - 김병준: BGM 트랙 매핑 및 MusicPlayer 재생기 구현
 BASE_DIR = Path(__file__).resolve().parent
 BGM_DIR = BASE_DIR / "assets" / "bgm"
 
@@ -140,3 +141,4 @@ class MusicPlayer:
             pass
         self._current = None
         self._current_file = None
+# [AI] 끝

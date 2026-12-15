@@ -19,6 +19,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_ASSET_DIR = BASE_DIR / "assets"
 
 
+# [AI: Gemini] 시작 - 홍준서: PrologueScene, SpeechBubbleDialogueRenderer - 설산 프롤로그 씬 컨트롤러 및 말풍선 UI 연동
 class PrologueState(Enum):
     BLACK_INTRO = auto()
     OFFICE_INTRO = auto()
@@ -546,4 +547,4 @@ class PrologueScene:
 
         if not self.is_finished:
             hint = self.font.render("일시정지 [ESC]  |  진행 [Space / Enter / E / 클릭]", True, (205, 210, 225))
-            screen.blit(hint, (self.width - hint.get_width() - 20, 18))
+            screen.blit(hint, (self.width - hint.get_width() - 20, 18))# [AI] 끝

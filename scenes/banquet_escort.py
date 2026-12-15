@@ -54,6 +54,7 @@ ESCORT_ROUTE: tuple[str, ...] = (
 
 
 @dataclass
+# [AI: Gemini] 시작 - 홍준서: BanquetEscortScene - 연회장 에스코트 씬 이벤트 라우터 및 이동·대사 연동 어댑터
 class EscortLine:
     speaker: str  # "guard" | "philip" | "mercer"
     text: str
@@ -743,4 +744,4 @@ if __name__ == "__main__":
             print("BanquetEscortScene 완료 (연단 퇴장 및 필립 이동 종료)")
             running = False
 
-    pygame.quit()
+    pygame.quit()# [AI] 끝

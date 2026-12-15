@@ -5,6 +5,7 @@ import math
 import pygame
 
 
+# [AI: Gemini] 시작 - 홍준서: ClueItem, ClueManager, create_default_clues, draw_glowing_clue - 단서 관리·글로우 마커 모듈
 @dataclass
 class ClueItem:
     clue_id: str
@@ -221,3 +222,4 @@ def draw_glowing_clue(
         screen.blit(bg, box.topleft)
         pygame.draw.rect(screen, (235, 195, 95), box, width=1, border_radius=4)
         screen.blit(tag, (box.x + pad_x, box.y + pad_y))
+# [AI] 끝

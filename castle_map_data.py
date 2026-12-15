@@ -29,9 +29,11 @@ CUSTOM_DETECTIVE_DIR = CHARACTER_DIR / "Detective_Custom"
 GANGSTER_CHAR_DIR = CHARACTER_DIR / "Gangsters_1"
 MAP_ASSET_DIR = BASE_DIR / "assets" / "map" / "rooms"
 UI_ASSET_DIR = BASE_DIR / "assets" / "ui"
+# [AI: Claude] 시작 - 김병준: 에셋 경로/데이터 필드 (PROP_ASSET_DIR, CLUE_ASSET_DIR)
 # 맵에 놓이는 조사 오브젝트 아이콘(픽셀 아트) / 단서함에 뜨는 상세 그림
 PROP_ASSET_DIR = BASE_DIR / "assets" / "map" / "props"
 CLUE_ASSET_DIR = BASE_DIR / "assets" / "ui" / "clues"
+# [AI] 끝
 
 LAYER_SPECS: list[tuple[str, float]] = [
     ("Plan_4.png", 0.05),
@@ -75,8 +77,9 @@ class ClueData:
     title: str
     summary: str
     found_at: str = ""
-    # 단서함 상세 칸의 설명 글 아래에 띄울 그림 (assets/ui/clues/ 안의 파일 이름)
+    # [AI: Claude] 시작 - 김병준: 단서함 상세 칸의 설명 글 아래에 띄울 그림 (assets/ui/clues/ 안의 파일 이름)
     image_file: str = ""
+    # [AI] 끝
 
 
 # ==============================================================================
@@ -100,9 +103,11 @@ class PropData:
     color: tuple[int, int, int] = (55, 205, 115)
     scroll_style: str | None = None
     interact_anim: str = "inspect"
+    # [AI: Claude] 시작 - 김병준: 조사 오브젝트 아이콘·외곽선 필드
     # 아이콘이 있으면 초록 상자 대신 이 그림을 바닥(rect 아래쪽 중앙)에 놓는다.
     icon: pygame.Surface | None = None
     icon_outline: pygame.Surface | None = None
+    # [AI] 끝
     # 배경 그림에 이미 그려져 있는 물건이면 False. 아무것도 그리지 않고 안내 문구만 뜬다.
     visible: bool = True
 
@@ -119,7 +124,9 @@ class DoorData:
     locked_label: str | None = None
     # 배경 그림에 그려진 문 위에 트리거를 올려 두므로 기본값은 "상자를 그리지 않음"이다.
     # 트리거 범위를 눈으로 확인하고 싶을 때만 True로 바꾸면 된다.
+    # [AI: Claude] 시작 - 김병준: door.visible 조건부 문 상자 그리기용 필드
     visible: bool = False
+    # [AI] 끝
 
 
 @dataclass
@@ -191,6 +198,8 @@ def get_room_floor_y(room: RoomData, player_x: float, sprite_w: float = FRAME_W 
 # ==============================================================================
 # [4. 양피지 UI & 배경 이미지 헬퍼]
 # ==============================================================================
+# [AI: Claude] 시작 - 김병준: 양피지 UI·방 배경·오브젝트 아이콘·단서 이미지 로더 및 블리저드 효과
+# [AI: Claude] 시작 - 김병준: UI 에셋 로딩·투명화 필터(remove_white_bg) 및 설산/단서 이미지 프로세서
 def remove_white_bg(surf: pygame.Surface, threshold: int = 242) -> pygame.Surface:
     surf = surf.convert_alpha()
     w, h = surf.get_size()
@@ -376,8 +385,10 @@ def load_clue_image(
 
 
 # ==============================================================================
+# [AI] 끝
 # [5. 캐릭터 스프라이트 시트 로더 & 애니메이터]
 # ==============================================================================
+# [AI: Claude] 시작 - 김병준: CharacterAnimator, load_character_animator - NPC/몬스터 스프라이트 시트 및 애니메이터 모듈
 def slice_strip(
     sheet: pygame.Surface,
     frame_w: int,
@@ -615,8 +626,10 @@ def load_gangsters_animator(
 
 
 # ==============================================================================
-# [6. 창문 눈 파티클 효과]
+# [6. 창문 눈 파티클 효과] - 김병준 (Claude)
 # ==============================================================================
+# [AI: Claude] 시작 - 김병준: 창문 눈 파티클 효과 (WINDOW_SNOW, WindowSnow, create_window_snow, 블리저드 상수)
+# [AI] 끝
 WINDOW_SNOW: dict[str, list[tuple[int, int, int, int]]] = {
     "lobby_a": [(512, 128, 678, 452)],
     "lobby_b": [(518, 200, 588, 458), (606, 200, 678, 458)],
@@ -648,7 +661,9 @@ BLIZZARD_HAZE_COLOR = (150, 172, 208)
 
 class WindowSnow:
     """창문 유리 안쪽에서만 흩날리는 눈 파티클 레이어."""
+    # [AI] 끝
 
+    # [AI: Claude] 시작 - 김병준: WindowSnow 메서드 및 create_window_snow()
     def __init__(
         self,
         rects: list[pygame.Rect],
@@ -781,6 +796,7 @@ def create_window_snow(room: RoomData) -> WindowSnow | None:
             blizzard=True,
         )
     return WindowSnow(room.windows, seed=seed, glow=True)
+# [AI] 끝
 
 
 # ==============================================================================
@@ -790,8 +806,9 @@ CASTLE_CLUE_CATALOG: dict[str, ClueData] = {}
 
 
 # ==============================================================================
-# [8. 배경 그림 속 문 위치] - (x0, y0, x1, y1), 1280x720 기준
+# [8. 배경 그림 속 문 위치] - (x0, y0, x1, y1), 1280x720 기준 - 김병준 (Claude)
 # ==============================================================================
+# [AI: Claude] 시작 - 김병준: 배경 그림 속 문 위치 좌표 (DOOR_RECTS) 및 garden_gate, DoorData rect/spawn_x
 DOOR_RECTS: dict[str, tuple[int, int, int, int]] = {
     "door_lobby_a_to_garden": (40, 120, 252, 648),
     "door_lobby_b_storage": (85, 250, 232, 648),
@@ -816,6 +833,7 @@ DOOR_RECTS: dict[str, tuple[int, int, int, int]] = {
     "door_office_b_to_office_a": (0, 240, 150, 648),
     "door_garden_to_lobby_a": (706, 318, 932, 672),
 }
+# [AI] 끝
 
 
 def door_rect(door_id: str) -> pygame.Rect:
@@ -832,6 +850,7 @@ def spawn_at(center_x: float) -> float:
 # ==============================================================================
 # [9. 중세 성채 맵 데이터 생성 함수]
 # ==============================================================================
+# [AI: Claude] 시작 - 김병준: create_castle_rooms() - 성 내부 룸 데이터/배경 에셋/문 좌표/조사 오브젝트/NPC 배치 구성
 def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomData]:
     has_display = pygame.display.get_init() and pygame.display.get_surface() is not None
 
@@ -1392,6 +1411,7 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
                 ),
             ],
         ),
+        # [AI: Claude] 시작 - 김병준: garden_gate 방 생성 및 DoorData rect/spawn_x 설정
         "garden_gate": room(
             "garden_gate",
             "성 정문 (폭설로 고립됨)",
@@ -1408,7 +1428,10 @@ def create_castle_rooms(floor_y: int = DEFAULT_FLOOR_Y) -> dict[str, CastleRoomD
         ),
     }
 
+# [AI] 끝
 
+
+# [AI: Gemini] 시작 - 홍준서: apply_office_a_opened() - 비밀 서재 해금 시 집무실 배경 교체 연동
 def apply_office_a_opened(rooms: dict[str, CastleRoomData]) -> None:
     """비밀 서재 봉인이 풀리면 집무실 배경을 '책장 뒤 통로가 열린' 그림으로 바꾼다."""
     office = rooms.get("office_a")
@@ -1417,3 +1440,4 @@ def apply_office_a_opened(rooms: dict[str, CastleRoomData]) -> None:
     opened = load_room_background("office_a_open.png", WIDTH, allow_tile=False)
     if opened is not None:
         office.bg_image = opened
+# [AI] 끝

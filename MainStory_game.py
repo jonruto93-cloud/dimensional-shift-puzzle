@@ -35,7 +35,9 @@ from castle_map_data import (
     load_scroll_ui_assets,
     spawn_at,
 )
+# [AI: Claude] 시작 - 김병준: BGM 모듈 및 MusicPlayer 연동
 from bgm import DEFAULT_VOLUME, MusicPlayer
+# [AI] 끝
 from early_clues_flow import (
     LORD_NPC_ID,
     OFFICE_GUARD_NPC_ID,
@@ -66,7 +68,9 @@ BASE_DIR = Path(__file__).resolve().parent
 @dataclass
 class GameSettings:
     fullscreen: bool = START_FULLSCREEN
+    # [AI: Claude] 시작 - 김병준: music_volume 설정 및 BGM 연동
     music_volume: float = DEFAULT_VOLUME
+    # [AI] 끝
 
 
 PROLOGUE_CHAIN: tuple[str, ...] = ("henry_death", "prologue", "snow_prologue")
@@ -89,6 +93,7 @@ def apply_display_mode(fullscreen: bool) -> pygame.Surface:
 # ==============================================================================
 # [퍼즐 모듈 인터페이스 계약]
 # ==============================================================================
+# [AI: Gemini] 시작 - 홍준서: 퍼즐 모듈 인터페이스 계약(PuzzleSceneProtocol) 및 사운드 훅(SoundHooks)
 class PuzzleSceneProtocol(Protocol):
     def start(self, trigger: PuzzleTrigger, owned_clues: set[str]) -> None: ...
     def handle_event(self, event: pygame.event.Event) -> PuzzleResult | None: ...
@@ -114,6 +119,7 @@ class SoundHooks:
 
     def on_puzzle_enter(self, puzzle_id: str) -> None:
         pass
+# [AI] 끝
 
 
 def get_character_head_anchor(player_rect: pygame.Rect, sprite: pygame.Surface) -> pygame.Rect:
@@ -126,6 +132,7 @@ def get_character_head_anchor(player_rect: pygame.Rect, sprite: pygame.Surface) 
 # ==============================================================================
 # [암전 전환 컨트롤러] - 영주 접견 종료 -> 탐색 전환용 페이드 인/아웃
 # ==============================================================================
+# [AI: Gemini] 시작 - 홍준서: SceneFadeTransition - 씬 전환용 페이드 인/아웃 컨트롤러
 class SceneFadeTransition:
     def __init__(
         self,
@@ -202,11 +209,13 @@ class SceneFadeTransition:
             return
         self._overlay.fill((0, 0, 0, self.alpha))
         screen.blit(self._overlay, (0, 0))
+# [AI] 끝
 
 
 # ==============================================================================
 # [설정 화면] - 전체화면 / 창화면 전환 전용
 # ==============================================================================
+# [AI: Claude] 시작 - 최지훈/김병준: SettingsScreen, TitleMenuScene - 일시정지/설정 메뉴 UI 및 메인 타이틀 씬 이벤트 컨트롤러
 class SettingsScreen:
     def __init__(self, font: pygame.font.Font, title_font: pygame.font.Font, settings: GameSettings):
         self.font = font
@@ -366,6 +375,7 @@ class TitleMenuScene:
 # ==============================================================================
 # [성채 탐색 씬]
 # ==============================================================================
+# [AI] 끝
 class CastleExplorationScene:
     def __init__(
         self,
@@ -430,10 +440,12 @@ class CastleExplorationScene:
         self.early_flow.start_free_investigation()
 
     def _window_snow(self) -> WindowSnow | None:
+        # [AI: Claude] 시작 - 김병준: 창문 눈 파티클 레이어 생성/캐싱
         rid = self.current_room_id
         if rid not in self._snow_layers:
             self._snow_layers[rid] = create_window_snow(self.current_room)
         return self._snow_layers[rid]
+        # [AI] 끝
 
     def _update_camera(self, snap: bool = False) -> None:
         max_cam = max(0.0, float(self.current_room.world_w - WIDTH))
@@ -924,11 +936,13 @@ class CastleExplorationScene:
 
             is_near = near_door is not None and near_door.door_id == door.door_id
 
+            # [AI: Claude] 시작 - 김병준: door.visible 조건부 문 상자 그리기
             if door.visible:
                 fill_color = (118, 96, 128) if door.locked else (245, 245, 250)
                 border_color = (255, 195, 110) if (door.locked and is_near) else ((255, 220, 90) if is_near else (120, 125, 140))
                 pygame.draw.rect(screen, fill_color, screen_door)
                 pygame.draw.rect(screen, border_color, screen_door, 3)
+            # [AI] 끝
 
             if (
                 is_near
@@ -954,11 +968,13 @@ class CastleExplorationScene:
             if not prop.visible:
                 prompt_anchor = screen_prop
             elif prop.icon is not None:
+                # [AI: Claude] 시작 - 김병준: 조사 오브젝트 아이콘·외곽선 그리기
                 icon_rect = prop.icon.get_rect(midbottom=screen_prop.midbottom)
                 if is_near and prop.icon_outline is not None:
                     screen.blit(prop.icon_outline, prop.icon_outline.get_rect(center=icon_rect.center))
                 screen.blit(prop.icon, icon_rect)
                 prompt_anchor = icon_rect
+                # [AI] 끝
             else:
                 pygame.draw.rect(screen, (55, 205, 115), screen_prop)
                 pygame.draw.rect(screen, (190, 255, 210) if is_near else (25, 110, 60), screen_prop, 3)
@@ -1151,12 +1167,14 @@ class CastleExplorationScene:
             screen.blit(clue_pic, pic_rect)
 
     def _clue_image(self, clue: ClueData) -> pygame.Surface | None:
+        # [AI: Claude] 시작 - 김병준: 단서 상세 그림 로딩 및 캐싱
         image_file = getattr(clue, "image_file", "")
         if not image_file:
             return None
         if clue.clue_id not in self._clue_images:
             self._clue_images[clue.clue_id] = load_clue_image(image_file)
         return self._clue_images[clue.clue_id]
+        # [AI] 끝
 
 
 def _is_secret_door(door) -> bool:
@@ -1171,6 +1189,7 @@ def _is_secret_door(door) -> bool:
 # ==============================================================================
 # [조원 모듈 조립 지점]
 # ==============================================================================
+# [AI: Gemini] 시작 - 홍준서: GameAssembly, assemble_game() - 조원 모듈 조립 및 의존성 주입 인터페이스
 @dataclass
 class GameAssembly:
     puzzle_scene: PuzzleSceneProtocol
@@ -1188,6 +1207,7 @@ def assemble_game(font: pygame.font.Font) -> GameAssembly:
         theme=theme,
         sound=sound,
     )
+# [AI] 끝
 
 
 # ==============================================================================
@@ -1207,13 +1227,16 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
         settings.fullscreen = not settings.fullscreen
         screen = apply_display_mode(settings.fullscreen)
 
+    # [AI: Claude] 시작 - 김병준: MusicPlayer 생성 및 재생 로직
     music = MusicPlayer(volume=settings.music_volume)
+    # [AI] 끝
 
     animator = load_character_animator(
         character_name="philip",
         char_dir=CHARACTER_DIR,
         scale=SCALE,
     )
+    # [AI: Gemini] 시작 - 홍준서: 씬 인스턴스 생성 및 모듈 조립
     assembly = assembly_builder(font)
 
     title_menu = TitleMenuScene(
@@ -1285,7 +1308,9 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
         settings=settings,
     )
     prologue_paused = False
+    # [AI] 끝
 
+    # [AI: Gemini] 시작 - 홍준서: 프롤로그/탐색/퍼즐/2차 수사 간 씬 전환 및 이벤트 라우팅 통합
     def enter_prologue_scene(name: str) -> str:
         nonlocal prologue_paused
         prologue_paused = False
@@ -1353,11 +1378,13 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
             play_opening_monologue=True,
         )
         scene_mode = "midgame_investigation"
+    # [AI] 끝
 
     running = True
     while running:
         dt = clock.tick(FPS) / 1000.0
 
+        # [AI: Claude] 시작 - 김병준: 씬·방별 BGM 볼륨 및 트랙 재생 연동
         music.set_volume(settings.music_volume)
         if scene_mode == "exploration":
             music.play_for_room(exploration.current_room_id)
@@ -1367,7 +1394,9 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
             music.play_for_room(midgame_investigation.current_room_id)
         else:
             music.play(scene_mode if scene_mode != "next_scene" else "exploration")
+        # [AI] 끝
 
+        # [AI: Gemini] 시작 - 홍준서: 전역 이벤트 및 씬별 이벤트 라우팅 통합
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
@@ -1480,7 +1509,9 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
                 if result is not None:
                     exploration.apply_puzzle_result(result)
                     scene_mode = "exploration"
+        # [AI] 끝
 
+        # [AI: Gemini] 시작 - 홍준서: 프롤로그/탐색/퍼즐/2차 수사 간 씬 전환 및 이벤트 라우팅 통합 (업데이트/드로우 단계)
         if scene_mode == "title":
             title_menu.update(dt)
             title_menu.draw(screen)
@@ -1587,14 +1618,17 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
             puzzle_scene.draw(screen)
         elif scene_mode == "next_scene":
             screen.fill((0, 0, 0))
+        # [AI] 끝
 
         pygame.display.flip()
 
     pygame.quit()
 
 
+# [AI: Claude] 시작 - 최지훈: apply_ui()를 통한 탐험/중반 수사/프롤로그 일시정지 및 단서 수첩 오버레이 패치
 from ui_screens import apply_ui
 apply_ui(globals())
+# [AI] 끝
 
 if __name__ == "__main__":
     main()

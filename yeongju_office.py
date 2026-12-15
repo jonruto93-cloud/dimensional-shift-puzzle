@@ -97,6 +97,7 @@ OFFICE = {
 # ---------------------------------------------------------------------------
 # 배경 / UI 이미지 로더
 # ---------------------------------------------------------------------------
+# [AI: Gemini] 시작 - 전호경: _UI_CACHE, load_asset_image, get_wall_bg, draw_ornate_panel, draw_parchment_box, Button, chip_layout - UI 에셋 캐싱·로딩 및 양피지/수첩 스킨 렌더링
 _UI_CACHE = {}
 
 
@@ -132,8 +133,10 @@ def get_wall_bg():
     surf.fill(BG)
     _UI_CACHE[key] = surf
     return surf
+# [AI] 끝
 
 
+# [AI: Gemini] 시작 - 전호경: draw_ornate_panel, draw_parchment_box - 양피지/장식 패널 렌더링
 def draw_ornate_panel(surf, rect, bg_file="panel_bg.png"):
     img = load_asset_image(("assets", "ui"), bg_file, rect.size)
     if img:
@@ -150,6 +153,7 @@ def draw_parchment_box(surf, rect, bg_file="info_bg.png"):
         return
     pygame.draw.rect(surf, CHIP, rect, border_radius=6)
     pygame.draw.rect(surf, (110, 90, 70), rect, 1, border_radius=6)
+# [AI] 끝
 
 
 # ---------------------------------------------------------------------------
@@ -233,6 +237,7 @@ def draw_reward_popup(surf, fonts, reward, location):
 
 
 # ---------------------------------------------------------------------------
+# [AI] 끝
 # 방 조사 장면 (공통 부모 클래스)
 #   왼쪽: 방 배경 + 가구 클릭 + 소지품 / 오른쪽: 조사 내용 패널 / 아래: 메시지
 # ---------------------------------------------------------------------------
@@ -348,6 +353,7 @@ class RoomScene:
                               self.data["title"])
             self.retry_btn.draw(surf, fs)
 
+# [AI: Gemini] 시작 - 전호경: RoomScene.draw_room(), draw_info() - 배경 기준 가구 rect 좌표 정렬, 외곽/방 배경·호버 툴팁·테두리 여백 보정
     def draw_room(self, surf, t):
         fs = self.fs
         draw_ornate_panel(surf, self.left)
@@ -409,6 +415,7 @@ class RoomScene:
                              border_radius=6)
             s = fs.render(name, True, TEXT)
             surf.blit(s, s.get_rect(center=r.center))
+    # [AI] 끝
 
     def draw_info(self, surf, y, h=112, max_lines=4):
         """조사한 물건 이름 + 내용을 오른쪽 패널의 상자에 출력"""
@@ -428,6 +435,7 @@ class RoomScene:
 # 퍼즐 장면 : 영주의 집무실
 #   investigate(조사, 수첩 기록) -> 진술서를 읽으면 용의자 지목 가능
 #   -> 맞히면 retrieve(자백한 장소 조사) -> clear / 틀린 지목 소진 시 fail
+# [AI] 끝
 # ---------------------------------------------------------------------------
 class OfficeScene(RoomScene):
     def __init__(self, data, fonts):
@@ -453,10 +461,12 @@ class OfficeScene(RoomScene):
     def can_accuse(self):
         return self.phase == "investigate" and any(n["name"].endswith("진술") for n in self.notes)
 
+    # [AI: Gemini] 시작 - 전호경: OfficeScene.object_edge() - 2단계 책장 강조(깜빡임) 및 오른쪽 패널 제목/힌트 좌표 보정
     def object_edge(self, obj, t):
         if self.phase == "retrieve" and obj["id"] == self.data["hide_spot"]:
             return GREEN if int(t * 3) % 2 else GOLD
         return None
+    # [AI] 끝
 
     def on_object(self, obj):
         if self.phase == "fail":

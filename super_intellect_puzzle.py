@@ -427,6 +427,7 @@ class SuperIntellectLogic:
 # ==============================================================================
 # [3. Pygame 퍼즐 씬 / 오버레이 렌더러 & 입력 처리]
 # ==============================================================================
+# [AI: Gemini] 시작 - 홍준서: SuperIntellectScene - 초지능 추론 퍼즐 렌더링, 입력 처리 및 MainStory_game 연동 UI 어댑터
 def _wrap_text(font: pygame.font.Font, text: str, max_width: int) -> list[str]:
     if max_width <= 0:
         return [text]
@@ -1076,3 +1077,4 @@ class SuperIntellectScene:
             self._draw_hypothesis_stage(screen)
         self._draw_side_panel(screen)
         self._draw_footer(screen)
+# [AI] 끝

@@ -29,6 +29,7 @@ from ui.dialogue import DEFAULT_CHARS_PER_SEC, TypewriterState, UITheme, draw_sp
 
 
 @dataclass
+# [AI: Gemini] 시작 - 홍준서: MidgameOfficeTransitionScene - 중반 집무실 전환 연출, 등장인물 흑백 연출 및 대사 라우터 모듈
 class TransitionLine:
     speaker_id: str  # "philip" | "mercer" | "clara" | "sebastian" | "male_servant" | "female_servant" | "mortimer" | "narration"
     speaker_name: str
@@ -853,4 +854,4 @@ if __name__ == "__main__":
         scene.draw(screen)
         pygame.display.flip()
 
-    pygame.quit()
+    pygame.quit()# [AI] 끝

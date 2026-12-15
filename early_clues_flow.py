@@ -95,6 +95,7 @@ class ClueEntry:
     collected: bool = False
 
 
+# [AI: Gemini] 시작 - 홍준서: OfficePuzzleOverlay, InvestigationNotebook - 초기 수사 퍼즐 오버레이 및 수첩 데이터 구조
 class OfficePuzzleOverlay:
     """yeongju_office.py의 OfficeScene(진술과 증거 대조 -> 거짓말한 사람 지목 -> 장부 회수)을 연동하는 오버레이."""
 
@@ -248,6 +249,7 @@ class InvestigationNotebook:
         self.selected_idx = (self.selected_idx + delta) % len(self.entries)
 
 
+# [AI] 끝
 def build_investigation_start_monologue() -> list[DialogueStep]:
     """연단에서 영주와 대화 종료 후 자유 추리 시작 시 필립 독백."""
     return [
@@ -275,6 +277,7 @@ def build_morant_mercer_dialogue() -> list[DialogueStep]:
     ]
 
 
+# [AI: Gemini] 시작 - 홍준서: EarlyClueFlowController - 초기 단서 수집 흐름, 씬 페이드 트랜지션 및 대사 진행 연동 어댑터
 class EarlyClueFlowController:
     """초반 3개 단서 수집 -> 집무실 앞 하인 대화/퇴장 -> 영주의 집무실(yeongju_office.py) 퍼즐 -> 필립 & 영주 대화 -> 검은 화면 후 다음 씬 전환."""
 
@@ -606,6 +609,8 @@ class EarlyClueFlowController:
         return self.handle_puzzle_event(fake_event, current_px=current_px)
 
 
+# [AI] 끝
+# [AI: Claude] 시작 - 최지훈/김병준: 단서 에셋 정의, NPC 스프라이트 로더, 단서 비콘 렌더링, 말풍선 UI, 장부 퍼즐 모달 및 조사 수첩 UI
 def create_early_and_ledger_clues() -> dict[str, ClueEntry]:
     """초반 단서 3개와 yeongju_office.py 퍼즐이 연결된 [악덕 귀족 소문 장부]를 생성한다."""
     ledger_trigger = PuzzleTrigger(
@@ -1087,6 +1092,7 @@ def draw_investigation_notebook(
 
 
 # ---------------------------------------------------------------------------
+# [AI] 끝
 # 단독 테스트용 실행 루프 (영주 마지막 대사 후 검은 화면 전환 -> 다음 씬)
 # ---------------------------------------------------------------------------
 def main() -> None:

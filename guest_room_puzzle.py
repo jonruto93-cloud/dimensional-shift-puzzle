@@ -136,6 +136,7 @@ GUEST_ROOM = {
 # ---------------------------------------------------------------------------
 # 배경 / UI 이미지 로더
 # ---------------------------------------------------------------------------
+# [AI: Gemini] 시작 - 전호경: _UI_CACHE, load_asset_image, get_wall_bg, draw_ornate_panel, draw_parchment_box, draw_open_notebook, Button, chip_layout - UI 에셋 캐싱·로딩 및 양피지/수첩 스킨 렌더링
 _UI_CACHE: dict[tuple, pygame.Surface | None] = {}
 
 
@@ -199,6 +200,7 @@ def draw_open_notebook(surf, rect, bg_file="notebook_bg.png"):
         return
     pygame.draw.rect(surf, (72, 46, 30), rect, border_radius=6)
     pygame.draw.rect(surf, (145, 112, 68), rect, 2, border_radius=6)
+# [AI] 끝
 
 
 # ---------------------------------------------------------------------------
@@ -285,6 +287,7 @@ def draw_reward_popup(surf, fonts, reward, location, standalone: bool = True):
     surf.blit(hint, hint.get_rect(center=(box.centerx, box.bottom - 30)))
 
 
+# [AI] 끝
 # ---------------------------------------------------------------------------
 # 방 조사 장면 (공통 부모 클래스)
 #   왼쪽: 방 배경 + 가구 클릭 + 소지품 / 오른쪽: 조사 내용 패널 / 아래: 메시지
@@ -420,6 +423,7 @@ class RoomScene:
             )
             self.retry_btn.draw(surf, fs)
 
+# [AI: Gemini] 시작 - 전호경: RoomScene.draw_room(), draw_info() - 배경 기준 가구 rect 좌표 정렬, 외곽/방 배경·호버 툴팁·테두리 여백 보정
     def draw_room(self, surf, t):
         fs = self.fs
         draw_ornate_panel(surf, self.left)
@@ -482,6 +486,7 @@ class RoomScene:
                              border_radius=6)
             s = fs.render(name, True, TEXT)
             surf.blit(s, s.get_rect(center=r.center))
+    # [AI] 끝
 
     def draw_info(self, surf, y, h=102, max_lines=3):
         """조사한 물건 이름 + 내용을 작은 상자에 출력"""
@@ -510,6 +515,7 @@ def draw_clock(surf, center):
 # 영주의 집무실 밀서함 퍼즐 장면
 #   explore(밀서함 열기) -> read(수상한 밀서 지목) -> search(추리 후 수색)
 #   -> unlock(열쇠로 가방 열기) -> clear / fail
+# [AI] 끝
 # ---------------------------------------------------------------------------
 class GuestRoomScene(RoomScene):
     TAGS = {
@@ -684,6 +690,7 @@ class GuestRoomScene(RoomScene):
 #   - PuzzleSceneProtocol(start, handle_event, update, draw) 완벽 준수
 #   - 밀서함 단서 조사 시 열리고, 클리어 후 [숨겨진 방의 열쇠] & [잠긴 가방/밀서함] 반환
 # ---------------------------------------------------------------------------
+# [AI: Gemini] 시작 - 홍준서: GuestRoomPuzzleScene - MainStory_game/midgame_investigation PuzzleSceneProtocol 연동 어댑터
 class GuestRoomPuzzleScene:
     """
     MainStory_game.py의 PuzzleSceneProtocol에 맞춰 영주의 집무실 밀서함/가방 퍼즐을 실행하는 씬.
@@ -813,6 +820,7 @@ class GuestRoomPuzzleScene:
         self._canvas.fill(BG)
         scene.draw(self._canvas, t)
         screen.blit(self._canvas, (ox, oy))
+# [AI] 끝
 
 
 # ---------------------------------------------------------------------------

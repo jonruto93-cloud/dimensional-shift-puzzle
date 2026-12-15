@@ -176,6 +176,7 @@ def wrap_text(text, font, max_w):
     return lines
 
 
+# [AI: Gemini] 시작 - 홍준서: TimelineHypothesisScene - 추리 퍼즐 타임라인/가설 검증 테스트 모듈
 class TimelineHypothesisScene:
     def __init__(self, fonts):
         self.f_title, self.f_body, self.f_small, self.f_tiny = fonts
@@ -700,6 +701,7 @@ class TimelineHypothesisScene:
 
 
 def main():
+# [AI] 끝
     pygame.init()
     screen = pygame.display.set_mode((WIDTH, HEIGHT))
     pygame.display.set_caption("헨리 마크로프트 사건 - 시간선 재구성 & 가설 토글 퍼즐")

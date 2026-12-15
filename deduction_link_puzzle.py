@@ -8,6 +8,7 @@ import pygame
 WIDTH, HEIGHT = 1280, 720
 FPS = 60
 
+# [AI: Gemini] 시작 - 홍준서: SuperIntellectPuzzleLogic, PuzzleTestScene - 단서 스캔·가설 슬롯·인과 연결 추론 퍼즐 모듈
 FILTER_SPECS: dict[str, tuple[str, tuple[int, int, int]]] = {
     "uv_ink": ("자외선 잉크 필터", (95, 225, 210)),
     "chrono_audit": ("시간·기록 대조 필터", (245, 195, 95)),
@@ -833,11 +834,13 @@ class PuzzleTestScene:
         pygame.draw.rect(screen, border, rect, 2, border_radius=8)
         txt = self.font.render(label, True, (245, 246, 250))
         screen.blit(txt, (rect.centerx - txt.get_width() // 2, rect.centery - txt.get_height() // 2))
+# [AI] 끝
 
 
 # ==============================================================================
 # [본편 게임 연동 어댑터 씬] - MainStory_game.py 호환
 # ==============================================================================
+# [AI: Gemini] 시작 - 홍준서: DeductionLinkPuzzleScene - MainStory_game PuzzleSceneProtocol 연동 어댑터
 class DeductionLinkPuzzleScene:
     """MainStory_game.py 의 PuzzleSceneProtocol에 맞춘 초지능 추론 퍼즐 씬"""
 
@@ -955,6 +958,7 @@ class DeductionLinkPuzzleScene:
 
     def draw(self, screen: pygame.Surface) -> None:
         self._inner.draw(screen)
+# [AI] 끝
 
 
 def main() -> None:

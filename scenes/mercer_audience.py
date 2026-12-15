@@ -33,6 +33,7 @@ PHILIP_AUDIENCE_X = 650.0
 
 
 @dataclass
+# [AI: Gemini] 시작 - 홍준서: MercerAudienceScene - 머서 영주 알현실 씬 컨트롤러 및 대사 이벤트 연동 어댑터
 class AudienceLine:
     speaker: str  # "philip" | "mercer"
     text: str
@@ -364,4 +365,4 @@ if __name__ == "__main__":
             print("MercerAudienceScene 완료 (독백 종료 후 탐색 진입 지점)")
             running = False
 
-    pygame.quit()
+    pygame.quit()# [AI] 끝

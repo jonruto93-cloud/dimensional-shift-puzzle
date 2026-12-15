@@ -25,6 +25,7 @@ def load_ui_image(candidates: Sequence[Path], size: tuple[int, int] | None = Non
     return None
 
 
+# [AI: Claude] 시작 - 김병준: get_ui_font() - 굵은 글씨(bold) 옵션 적용
 def get_ui_font(size: int, bold: bool = False) -> pygame.font.Font:
     """assets/fonts/ 폴더 내 한글 폰트 우선 로드, 없으면 맑은 고딕 사용"""
     font_dir = BASE_DIR / "assets" / "fonts"
@@ -36,10 +37,10 @@ def get_ui_font(size: int, bold: bool = False) -> pygame.font.Font:
                     f.set_bold(True)
                 return f
     return pygame.font.SysFont("malgungothic", size, bold=bold)
+# [AI] 끝
 
 
-# [AI 사용 각주] 한글/영문 자동 줄바꿈 계산 함수 구현에 AI를 활용함.
-#ai 시작
+# [AI: Claude] 시작 - 최지훈: wrap_korean_text - 한글/영문 자동 줄바꿈 계산 함수
 def wrap_korean_text(text: str, font: pygame.font.Font, max_width: int) -> list[str]:
     """한글/영문 모두 박스 너비에 맞게 자동 줄바꿈"""
     lines: list[str] = []
@@ -56,7 +57,7 @@ def wrap_korean_text(text: str, font: pygame.font.Font, max_width: int) -> list[
         if current or not paragraph:
             lines.append(current)
     return lines or [""]
-#ai 끝
+# [AI] 끝
 
 
 def draw_parchment_panel(surface: pygame.Surface, rect: pygame.Rect) -> None:
@@ -70,8 +71,8 @@ def draw_parchment_panel(surface: pygame.Surface, rect: pygame.Rect) -> None:
 _CLUE_PICTURE_CACHE: dict[tuple[str, int, int], pygame.Surface | None] = {}
 
 
-# [AI 사용 각주] 단서 이미지 여백 크롭 및 비율 유지 스케일링 로직에 AI를 활용함.
-#ai 시작
+# [AI: Claude] 시작 - 김병준/최지훈: load_clue_picture() - 단서 이미지 여백 크롭 및 비율 유지 스케일링
+
 def load_clue_picture(filename: str, max_size: tuple[int, int]) -> pygame.Surface | None:
     """단서함 상세 칸에 띄울 그림. assets/ui/clues/ 에서 찾아 비율을 지킨 채 맞춘다."""
     if not filename:
@@ -108,7 +109,8 @@ def load_clue_picture(filename: str, max_size: tuple[int, int]) -> pygame.Surfac
 
     _CLUE_PICTURE_CACHE[key] = result
     return result
-#ai 끝
+# [AI] 끝
+
 
 
 def load_parchment_bg(size: tuple[int, int]) -> pygame.Surface | None:
@@ -147,8 +149,7 @@ class TitleMenuScene:
             for _ in range(140)
         ]
 
-    # [AI 사용 각주] 타이틀 배경 레이어 합성 및 좌측 알파 그라데이션 생성 로직에 AI를 활용함.
-    #ai 시작
+    # [AI: Claude] 시작 - 최지훈: TitleMenuScene._build_title_background() - 타이틀 배경 레이어 합성 및 좌측 알파 그라데이션 생성
     def _build_title_background(self) -> pygame.Surface:
         custom_bg = load_ui_image(
             [
@@ -191,7 +192,7 @@ class TitleMenuScene:
             alpha = int(195 * (1.0 - ratio) ** 1.35 + 35)
             pygame.draw.line(grad, (8, 12, 20, alpha), (x, 0), (x, HEIGHT))
         return grad
-    #ai 끝
+    # [AI] 끝
 
     def handle_event(self, event: pygame.event.Event) -> str | None:
         if event.type == pygame.KEYDOWN:
@@ -215,8 +216,8 @@ class TitleMenuScene:
 
         return None
 
-    # [AI 사용 각주] 타이틀 화면 눈보라 파티클 업데이트 및 UI 렌더링 구현에 AI를 활용함.
-    #ai 시작
+    # [AI: Claude] 시작 - 최지훈: TitleMenuScene.update() - 타이틀 화면 눈보라 파티클 업데이트
+    
     def update(self, dt: float) -> None:
         for f in self.snowflakes:
             depth = f[2]
@@ -228,7 +229,10 @@ class TitleMenuScene:
                 f[0] = random.uniform(0, WIDTH)
             if f[0] > WIDTH + 4:
                 f[0] = -4.0
+    # [AI] 끝
 
+
+    # [AI: Claude] 시작 - 최지훈: draw() - 타이틀/일시정지 화면 UI 렌더링
     def draw(self, screen: pygame.Surface) -> None:
         screen.blit(self.bg_surface, (0, 0))
 
@@ -290,8 +294,8 @@ class TitleMenuScene:
 
         footer = self.small_font.render("↑/↓ 선택   Enter / 클릭 실행   F11 전체화면", True, (148, 156, 174))
         screen.blit(footer, (left_x, HEIGHT - 46))
-
-    #ai 끝
+    # [AI] 끝
+    # [AI] 끝
 
 # ==============================================================================
 # 2. ESC 일시정지 화면 (화면 80% 양피지 패널)
@@ -322,8 +326,7 @@ class SettingsScreen:
         current = float(getattr(self.settings, "music_volume", 0.55))
         self.settings.music_volume = max(0.0, min(1.0, round(current + step, 2)))
 
-    # [AI 사용 각주] 일시정지 화면 키보드/마우스 입력 이벤트 처리 로직에 AI를 활용함.
-    #ai 시작
+    # [AI: Claude] 시작 - 최지훈: SettingsScreen.handle_event() - 일시정지 화면 키보드/마우스 입력 이벤트 처리
     def handle_event(self, event: pygame.event.Event, on_toggle_fullscreen: Callable[[], None]) -> str | None:
         row_count = 5
         if event.type == pygame.KEYDOWN:
@@ -354,7 +357,7 @@ class SettingsScreen:
                     return self._activate(idx, on_toggle_fullscreen)
 
         return None
-    #ai 끝
+    # [AI] 끝
 
     def _activate(self, idx: int, on_toggle_fullscreen: Callable[[], None]) -> str | None:
         if idx == 0:
@@ -372,8 +375,9 @@ class SettingsScreen:
             return "quit"
         return None
 
-    # [AI 사용 각주] 일시정지 양피지 패널 및 선택 항목 UI 렌더링에 AI를 활용함.
-    #ai 시작
+
+
+    # [AI: Claude] 시작 - 최지훈: draw() - 타이틀/일시정지 화면 UI 렌더링
     def draw(self, screen: pygame.Surface) -> None:
         dim = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         dim.fill((8, 10, 16, 175))
@@ -431,8 +435,7 @@ class SettingsScreen:
 
         guide = self.small_font.render("↑/↓ 선택  |  Enter / 클릭 실행  |  ESC 게임 재개", True, (92, 64, 38))
         screen.blit(guide, (self.panel_rect.centerx - guide.get_width() // 2, self.panel_rect.bottom - 52))
-
-    #ai 끝
+    # [AI] 끝
 
 # ==============================================================================
 # 3. Tab 단서창 (양피지 수사 수첩)
@@ -455,8 +458,7 @@ class ClueInventoryOverlay:
         self.item_rects: list[tuple[int, pygame.Rect]] = []
         self.close_rect = pygame.Rect(self.panel_rect.right - 165, self.panel_rect.top + 56, 85, 36)
 
-    # [AI 사용 각주] 수사 수첩 오버레이 입력 및 휠 스크롤 처리 로직에 AI를 활용함.
-    #ai 시작
+    # [AI: Claude] 시작 - 최지훈: ClueInventoryOverlay.handle_event() - 수사 수첩 오버레이 입력 및 휠 스크롤 처리
     def handle_event(self, event: pygame.event.Event, clue_order: Sequence[str]) -> bool:
         if event.type == pygame.KEYDOWN:
             if event.key in (pygame.K_ESCAPE, pygame.K_TAB, pygame.K_i):
@@ -482,7 +484,7 @@ class ClueInventoryOverlay:
             self.scroll_offset = max(0, min(max_off, self.scroll_offset - event.y))
 
         return False
-    #ai 끝
+    # [AI] 끝
 
     def _ensure_visible(self) -> None:
         if self.selected_idx < self.scroll_offset:
@@ -490,8 +492,8 @@ class ClueInventoryOverlay:
         elif self.selected_idx >= self.scroll_offset + self.max_visible:
             self.scroll_offset = self.selected_idx - self.max_visible + 1
 
-    # [AI 사용 각주] 수사 수첩 목록·상세 패널 및 단서 일러스트 프레임 렌더링에 AI를 활용함.
-    #ai 시작
+    # [AI: Claude] 시작 - 최지훈: ClueInventoryOverlay.draw() - 수사 수첩 목록·상세 패널 렌더링
+    
     def draw(self, screen: pygame.Surface, clue_order: Sequence[str], clue_catalog: dict) -> None:
         dim = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         dim.fill((10, 12, 18, 185))
@@ -574,6 +576,8 @@ class ClueInventoryOverlay:
 
             area_top = sep_y + 18 + len(wrapped) * 32 + 16
             area_h = detail_box.bottom - 24 - area_top
+            # [AI] 끝
+            # [AI: Claude] 시작 - 김병준: 단서 수첩 상세 그림 렌더링
             if area_h >= 90:
                 clue_img_map = {
                     "debt_notice": "clue_letter.png",
@@ -599,10 +603,13 @@ class ClueInventoryOverlay:
                     pygame.draw.rect(screen, (175, 146, 106), frame, 2, border_radius=8)
                     screen.blit(pic, pic_rect)
 
+            # [AI] 끝
+
+        # [AI: Claude] 시작 - 최지훈: ClueInventoryOverlay.draw() - 하단 안내 문구 렌더링
         guide = self.hint_font.render("↑/↓ 또는 클릭: 단서 선택  |  Tab / I / ESC: 닫기", True, (92, 64, 38))
         screen.blit(guide, (self.panel_rect.left + 84, self.panel_rect.bottom - 48))
-
-    #ai 끝
+    # [AI] 끝
+    # [AI] 끝
 
 # ==============================================================================
 # 4. MainStory_game.py 1줄 연동용 패치 함수
@@ -615,8 +622,7 @@ def apply_ui(ns: dict[str, Any]) -> None:
     ns["UITheme"] = UITheme
     ns["DEFAULT_CHARS_PER_SEC"] = DEFAULT_CHARS_PER_SEC
 
-    # [AI 사용 각주] 탐험 씬(CastleExplorationScene)의 일시정지 및 단서창 연동 패치에 AI를 활용함.
-    #ai 시작
+    # [AI: Claude] 시작 - 최지훈: apply_ui() - 탐험 씬(CastleExplorationScene)의 일시정지 및 단서창 연동 패치
     exploration_cls = ns.get("CastleExplorationScene")
     if exploration_cls is not None:
         orig_handle_event = exploration_cls.handle_event
@@ -694,7 +700,7 @@ def apply_ui(ns: dict[str, Any]) -> None:
 
         exploration_cls.handle_event = patched_handle_event
         exploration_cls._draw_clue_inventory = patched_draw_clue_inventory
-    #ai 끝
+    # [AI] 끝
 
     midgame_cls = ns.get("MidgameInvestigationController")
     if midgame_cls is not None and not getattr(midgame_cls, "_clue_ui_patched", False):
@@ -812,8 +818,7 @@ def apply_ui(ns: dict[str, Any]) -> None:
             out["image_file"] = get_val(("image_file", "image", "icon_file", "img"))
             return out
 
-        # [AI 사용 각주] 중후반 수사 컨트롤러 단서 수집 필터링 및 수첩 UI 오버레이 패치에 AI를 활용함.
-        #ai 시작
+        # [AI: Claude] 시작 - 최지훈: apply_ui() - 중반 수사 컨트롤러 단서 수집 필터링 및 수첩 UI 오버레이 패치
         def _collect_midgame_clues(ctrl) -> tuple[list[str], dict[str, Any]]:
             catalog: dict[str, Any] = {}
             order: list[str] = []
@@ -1013,6 +1018,7 @@ def apply_ui(ns: dict[str, Any]) -> None:
                             has_flag = any(hasattr(item, f) for f in status_flags)
                             if not has_flag or any(bool(getattr(item, f, False)) for f in status_flags):
                                 add_cid(cid, item)
+                                add_cid(cid, item)
                 elif isinstance(val, dict):
                     for k, item in val.items():
                         cid = k.strip() if isinstance(k, str) else _extract_id(item)
@@ -1025,9 +1031,11 @@ def apply_ui(ns: dict[str, Any]) -> None:
                             has_flag = any(f in item for f in status_flags)
                             if not has_flag or any(bool(item.get(f, False)) for f in status_flags):
                                 add_cid(cid, item)
+                                add_cid(cid, item)
                         elif item is not None:
                             has_flag = any(hasattr(item, f) for f in status_flags)
                             if not has_flag or any(bool(getattr(item, f, False)) for f in status_flags):
+                                add_cid(cid, item)
                                 add_cid(cid, item)
 
             # 3) 최종 한국어 제목/위치/설명 보정
@@ -1090,10 +1098,9 @@ def apply_ui(ns: dict[str, Any]) -> None:
         midgame_cls.handle_event = patched_mid_handle_event
         midgame_cls.draw = patched_mid_draw
         midgame_cls._clue_ui_patched = True
-        #ai 끝
+        # [AI] 끝
 
-    # [AI 사용 각주] 프롤로그 씬 ESC 일시정지 메뉴 오버레이 연동에 AI를 활용함.
-    #ai 시작
+    # [AI: Claude] 시작 - 최지훈: apply_ui() - 프롤로그 씬(HenryDeathScene / PrologueScene / SnowPrologueScene) ESC 일시정지 메뉴 오버레이 연동
     # 프롤로그 씬(HenryDeathScene / PrologueScene / SnowPrologueScene):
     # Tab / ESC 건너뛰기 차단 + ESC 입력 시 일시정지 후 SettingsScreen 표시
     prologue_state = {
@@ -1189,4 +1196,4 @@ def apply_ui(ns: dict[str, Any]) -> None:
         scene_cls.update = wrapped_update
         scene_cls.draw = wrapped_draw
         scene_cls._prologue_pause_patched = True
-    #ai 끝
+    # [AI] 끝
