@@ -4,6 +4,7 @@ import functools
 import math
 from pathlib import Path
 import random
+import sys
 from typing import Any, Callable, Sequence
 import pygame
 
@@ -37,6 +38,8 @@ def get_ui_font(size: int, bold: bool = False) -> pygame.font.Font:
     return pygame.font.SysFont("malgungothic", size, bold=bold)
 
 
+# [AI 사용 각주] 한글/영문 자동 줄바꿈 계산 함수 구현에 AI를 활용함.
+#ai 시작
 def wrap_korean_text(text: str, font: pygame.font.Font, max_width: int) -> list[str]:
     """한글/영문 모두 박스 너비에 맞게 자동 줄바꿈"""
     lines: list[str] = []
@@ -53,6 +56,7 @@ def wrap_korean_text(text: str, font: pygame.font.Font, max_width: int) -> list[
         if current or not paragraph:
             lines.append(current)
     return lines or [""]
+#ai 끝
 
 
 def draw_parchment_panel(surface: pygame.Surface, rect: pygame.Rect) -> None:
@@ -66,6 +70,8 @@ def draw_parchment_panel(surface: pygame.Surface, rect: pygame.Rect) -> None:
 _CLUE_PICTURE_CACHE: dict[tuple[str, int, int], pygame.Surface | None] = {}
 
 
+# [AI 사용 각주] 단서 이미지 여백 크롭 및 비율 유지 스케일링 로직에 AI를 활용함.
+#ai 시작
 def load_clue_picture(filename: str, max_size: tuple[int, int]) -> pygame.Surface | None:
     """단서함 상세 칸에 띄울 그림. assets/ui/clues/ 에서 찾아 비율을 지킨 채 맞춘다."""
     if not filename:
@@ -102,6 +108,7 @@ def load_clue_picture(filename: str, max_size: tuple[int, int]) -> pygame.Surfac
 
     _CLUE_PICTURE_CACHE[key] = result
     return result
+#ai 끝
 
 
 def load_parchment_bg(size: tuple[int, int]) -> pygame.Surface | None:
@@ -140,6 +147,8 @@ class TitleMenuScene:
             for _ in range(140)
         ]
 
+    # [AI 사용 각주] 타이틀 배경 레이어 합성 및 좌측 알파 그라데이션 생성 로직에 AI를 활용함.
+    #ai 시작
     def _build_title_background(self) -> pygame.Surface:
         custom_bg = load_ui_image(
             [
@@ -182,6 +191,7 @@ class TitleMenuScene:
             alpha = int(195 * (1.0 - ratio) ** 1.35 + 35)
             pygame.draw.line(grad, (8, 12, 20, alpha), (x, 0), (x, HEIGHT))
         return grad
+    #ai 끝
 
     def handle_event(self, event: pygame.event.Event) -> str | None:
         if event.type == pygame.KEYDOWN:
@@ -205,6 +215,8 @@ class TitleMenuScene:
 
         return None
 
+    # [AI 사용 각주] 타이틀 화면 눈보라 파티클 업데이트 및 UI 렌더링 구현에 AI를 활용함.
+    #ai 시작
     def update(self, dt: float) -> None:
         for f in self.snowflakes:
             depth = f[2]
@@ -279,6 +291,7 @@ class TitleMenuScene:
         footer = self.small_font.render("↑/↓ 선택   Enter / 클릭 실행   F11 전체화면", True, (148, 156, 174))
         screen.blit(footer, (left_x, HEIGHT - 46))
 
+    #ai 끝
 
 # ==============================================================================
 # 2. ESC 일시정지 화면 (화면 80% 양피지 패널)
@@ -309,6 +322,8 @@ class SettingsScreen:
         current = float(getattr(self.settings, "music_volume", 0.55))
         self.settings.music_volume = max(0.0, min(1.0, round(current + step, 2)))
 
+    # [AI 사용 각주] 일시정지 화면 키보드/마우스 입력 이벤트 처리 로직에 AI를 활용함.
+    #ai 시작
     def handle_event(self, event: pygame.event.Event, on_toggle_fullscreen: Callable[[], None]) -> str | None:
         row_count = 5
         if event.type == pygame.KEYDOWN:
@@ -339,6 +354,7 @@ class SettingsScreen:
                     return self._activate(idx, on_toggle_fullscreen)
 
         return None
+    #ai 끝
 
     def _activate(self, idx: int, on_toggle_fullscreen: Callable[[], None]) -> str | None:
         if idx == 0:
@@ -356,6 +372,8 @@ class SettingsScreen:
             return "quit"
         return None
 
+    # [AI 사용 각주] 일시정지 양피지 패널 및 선택 항목 UI 렌더링에 AI를 활용함.
+    #ai 시작
     def draw(self, screen: pygame.Surface) -> None:
         dim = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         dim.fill((8, 10, 16, 175))
@@ -414,6 +432,7 @@ class SettingsScreen:
         guide = self.small_font.render("↑/↓ 선택  |  Enter / 클릭 실행  |  ESC 게임 재개", True, (92, 64, 38))
         screen.blit(guide, (self.panel_rect.centerx - guide.get_width() // 2, self.panel_rect.bottom - 52))
 
+    #ai 끝
 
 # ==============================================================================
 # 3. Tab 단서창 (양피지 수사 수첩)
@@ -436,6 +455,8 @@ class ClueInventoryOverlay:
         self.item_rects: list[tuple[int, pygame.Rect]] = []
         self.close_rect = pygame.Rect(self.panel_rect.right - 165, self.panel_rect.top + 56, 85, 36)
 
+    # [AI 사용 각주] 수사 수첩 오버레이 입력 및 휠 스크롤 처리 로직에 AI를 활용함.
+    #ai 시작
     def handle_event(self, event: pygame.event.Event, clue_order: Sequence[str]) -> bool:
         if event.type == pygame.KEYDOWN:
             if event.key in (pygame.K_ESCAPE, pygame.K_TAB, pygame.K_i):
@@ -461,6 +482,7 @@ class ClueInventoryOverlay:
             self.scroll_offset = max(0, min(max_off, self.scroll_offset - event.y))
 
         return False
+    #ai 끝
 
     def _ensure_visible(self) -> None:
         if self.selected_idx < self.scroll_offset:
@@ -468,6 +490,8 @@ class ClueInventoryOverlay:
         elif self.selected_idx >= self.scroll_offset + self.max_visible:
             self.scroll_offset = self.selected_idx - self.max_visible + 1
 
+    # [AI 사용 각주] 수사 수첩 목록·상세 패널 및 단서 일러스트 프레임 렌더링에 AI를 활용함.
+    #ai 시작
     def draw(self, screen: pygame.Surface, clue_order: Sequence[str], clue_catalog: dict) -> None:
         dim = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         dim.fill((10, 12, 18, 185))
@@ -510,7 +534,7 @@ class ClueInventoryOverlay:
             for i, cid in enumerate(visible):
                 real_idx = self.scroll_offset + i
                 clue = clue_catalog.get(cid) if isinstance(clue_catalog, dict) else None
-                raw_title = getattr(clue, "title", "") if clue is not None else ""
+                raw_title = ((getattr(clue, "title", "") or getattr(clue, "name", "")) if clue is not None else "")
                 display_title = raw_title if (raw_title and raw_title != cid) else cid
 
                 row = pygame.Rect(list_box.x + 10, list_box.y + 10 + i * 52, list_box.width - 20, 44)
@@ -527,11 +551,11 @@ class ClueInventoryOverlay:
 
             sel_id = clue_order[self.selected_idx]
             sel_clue = clue_catalog.get(sel_id) if isinstance(clue_catalog, dict) else None
-            raw_sel_title = getattr(sel_clue, "title", "") if sel_clue is not None else ""
+            raw_sel_title = ((getattr(sel_clue, "title", "") or getattr(sel_clue, "name", "")) if sel_clue is not None else "")
             sel_title = raw_sel_title if (raw_sel_title and raw_sel_title != sel_id) else sel_id
             sel_loc = (getattr(sel_clue, "found_at", "") if sel_clue is not None else "") or "미기록"
             sel_summary = (
-                (getattr(sel_clue, "summary", "") if sel_clue is not None else "")
+                (getattr(sel_clue, "summary", "") or getattr(sel_clue, "detail", "") if sel_clue is not None else "")
                 or "상세 설명이 아직 등록되지 않은 단서입니다."
             )
 
@@ -551,8 +575,21 @@ class ClueInventoryOverlay:
             area_top = sep_y + 18 + len(wrapped) * 32 + 16
             area_h = detail_box.bottom - 24 - area_top
             if area_h >= 90:
+                clue_img_map = {
+                    "debt_notice": "clue_letter.png",
+                    "broken_wineglass": "clue_chalice.png",
+                    "poison_vial": "clue_poison.png",
+                    "tyrant_ledger": "clue_ledger.png",
+                    "locked_satchel": "clue_key.png",
+                    "clue_secret_room_key": "clue_key.png",
+                    "rare_delayed_poison": "clue_poison.png",
+                    "double_seal_letter": "clue_letter.png",
+                    "blizzard_access_log": "clue_ledger.png",
+                }
+                raw_img = getattr(sel_clue, "image_file", "") if sel_clue is not None else ""
+                img_name = clue_img_map.get(sel_id) or raw_img or f"{sel_id}.png"
                 pic = load_clue_picture(
-                    getattr(sel_clue, "image_file", "") if sel_clue is not None else "",
+                    img_name,
                     (min(detail_box.width - 60, 360), min(area_h - 24, 210)),
                 )
                 if pic is not None:
@@ -565,6 +602,7 @@ class ClueInventoryOverlay:
         guide = self.hint_font.render("↑/↓ 또는 클릭: 단서 선택  |  Tab / I / ESC: 닫기", True, (92, 64, 38))
         screen.blit(guide, (self.panel_rect.left + 84, self.panel_rect.bottom - 48))
 
+    #ai 끝
 
 # ==============================================================================
 # 4. MainStory_game.py 1줄 연동용 패치 함수
@@ -577,6 +615,8 @@ def apply_ui(ns: dict[str, Any]) -> None:
     ns["UITheme"] = UITheme
     ns["DEFAULT_CHARS_PER_SEC"] = DEFAULT_CHARS_PER_SEC
 
+    # [AI 사용 각주] 탐험 씬(CastleExplorationScene)의 일시정지 및 단서창 연동 패치에 AI를 활용함.
+    #ai 시작
     exploration_cls = ns.get("CastleExplorationScene")
     if exploration_cls is not None:
         orig_handle_event = exploration_cls.handle_event
@@ -616,11 +656,444 @@ def apply_ui(ns: dict[str, Any]) -> None:
                 overlay = ClueInventoryOverlay(self.font, self.title_font)
                 self._clue_overlay = overlay
             overlay.selected_idx = self.selected_clue_idx
-            overlay.draw(screen, self.clue_order, self.clue_catalog)
+
+            merged_catalog = dict(self.clue_catalog)
+            early_clues = getattr(getattr(self, "early_flow", None), "clues", None)
+            if isinstance(early_clues, dict):
+                rooms_map = getattr(self, "rooms", {}) if isinstance(getattr(self, "rooms", {}), dict) else {}
+                for cid, entry in early_clues.items():
+                    rid = getattr(entry, "room_id", "")
+                    room_name = rooms_map[rid].name if rid in rooms_map else rid
+                    entry_title = getattr(entry, "title", "") or cid
+                    entry_detail = getattr(entry, "detail", "") or "상세 설명이 아직 등록되지 않은 단서입니다."
+                    if cid not in merged_catalog:
+                        merged_catalog[cid] = type(
+                            "EarlyClueCatalogProxy",
+                            (),
+                            {
+                                "clue_id": cid,
+                                "title": entry_title,
+                                "summary": entry_detail,
+                                "detail": entry_detail,
+                                "found_at": room_name,
+                                "image_file": "",
+                            },
+                        )()
+                    else:
+                        existing = merged_catalog[cid]
+                        if not getattr(existing, "title", "") or getattr(existing, "title", "") == cid:
+                            existing.title = entry_title
+                        if not getattr(existing, "summary", "") or "등록되지 않은" in getattr(existing, "summary", ""):
+                            existing.summary = entry_detail
+                        if not getattr(existing, "detail", ""):
+                            existing.detail = entry_detail
+                        if not getattr(existing, "found_at", "") or getattr(existing, "found_at", "") == "미기록":
+                            existing.found_at = room_name
+
+            overlay.draw(screen, self.clue_order, merged_catalog)
 
         exploration_cls.handle_event = patched_handle_event
         exploration_cls._draw_clue_inventory = patched_draw_clue_inventory
+    #ai 끝
 
+    midgame_cls = ns.get("MidgameInvestigationController")
+    if midgame_cls is not None and not getattr(midgame_cls, "_clue_ui_patched", False):
+        orig_mid_he = midgame_cls.handle_event
+        orig_mid_draw = midgame_cls.draw
+
+        FALLBACK_CLUE_META: dict[str, dict[str, str]] = {
+            "debt_notice": {
+                "title": "빛바랜 빚 독촉장",
+                "found_at": "하인 숙소",
+                "summary": "헨리 마크로프트 자작에게 15실링을 갚으라고 독촉하는 문서다. 빛이 바랠 정도로 수없이 꺼내 본 흔적이 남아 있다.",
+                "image_file": "clue_letter.png",
+            },
+            "poison_vial": {
+                "title": "독약이 묻은 약병",
+                "found_at": "연회장 / 복도",
+                "summary": "달콤한 향 뒤에 매캐한 잔향이 남는 작은 유리 약병이다. 소량만으로도 치명적인 지효성 독의 흔적이 남아 있다.",
+                "image_file": "clue_poison.png",
+            },
+            "broken_wineglass": {
+                "title": "부서진 와인잔",
+                "found_at": "연회장",
+                "summary": "바닥에 흩어진 크리스탈 와인잔 조각이다. 잔 바닥에 붉은 포도주와 함께 미세한 결정 가루가 눌어붙어 있다.",
+                "image_file": "clue_chalice.png",
+            },
+            "tyrant_ledger": {
+                "title": "악덕 귀족 소문 장부",
+                "found_at": "성채 복도",
+                "summary": "머서 영주의 가혹한 세금 징수와 주변 귀족들의 원한, 거래 내역이 꼼꼼히 적힌 비밀 장부다.",
+                "image_file": "clue_ledger.png",
+            },
+            "locked_satchel": {
+                "title": "잠긴 밀서함",
+                "found_at": "객실 (녹색)",
+                "summary": "정교한 자물쇠로 잠긴 가죽 밀서함이다. 내부에 중요한 서신이나 열쇠가 들어 있는 듯하다.",
+                "image_file": "clue_key.png",
+            },
+            "clue_secret_room_key": {
+                "title": "비밀 서재 열쇠",
+                "found_at": "영주 집무실",
+                "summary": "집무실 책장 뒤편의 숨겨진 문을 열 수 있는 낡은 황동 열쇠다.",
+                "image_file": "clue_key.png",
+            },
+            "rare_delayed_poison": {
+                "title": "희귀 지효성 독약 기록",
+                "found_at": "객실 (녹색)",
+                "summary": "음독 후 일정 시간이 지난 뒤에 발작을 일으키는 희귀 독극물의 제조법과 입수 경로가 적혀 있다.",
+                "image_file": "clue_poison.png",
+            },
+            "double_seal_letter": {
+                "title": "이중 봉인 밀서",
+                "found_at": "객실 (녹색)",
+                "summary": "겉과 속에 서로 다른 인장이 찍힌 밀서다. 성 내부의 내통자와 외부 세력이 은밀히 연락을 주고받은 증거다.",
+                "image_file": "clue_letter.png",
+            },
+            "blizzard_access_log": {
+                "title": "폭설 당일 출입 일지",
+                "found_at": "영주 집무실",
+                "summary": "눈보라로 성문이 봉쇄된 밤, 특정 인물들이 통로를 오간 시각이 기록된 출입 일지다.",
+                "image_file": "clue_ledger.png",
+            },
+        }
+
+        ROOM_NAME_MAP: dict[str, str] = {
+            "lobby_a": "성채 로비",
+            "hall_e1": "동쪽 복도",
+            "hall_x": "중앙 홀",
+            "banquet": "연회장",
+            "servant_room": "하인 숙소",
+            "office_a": "영주 집무실",
+            "office_b": "비밀 서재",
+            "guest_green": "객실 (녹색)",
+            "guest_red": "객실 (적색)",
+            "guest_blue": "객실 (청색)",
+        }
+
+        def _extract_id(obj: Any) -> str:
+            if isinstance(obj, str):
+                return obj.strip()
+            if isinstance(obj, dict):
+                for k in ("clue_id", "id", "entry_id", "evidence_id", "code", "key"):
+                    v = obj.get(k)
+                    if isinstance(v, str) and v.strip():
+                        return v.strip()
+                return ""
+            for k in ("clue_id", "id", "entry_id", "evidence_id", "code", "key"):
+                v = getattr(obj, k, None)
+                if isinstance(v, str) and v.strip():
+                    return v.strip()
+            return ""
+
+        def _extract_fields(cid: str, raw: Any) -> dict[str, str]:
+            out = {"title": "", "summary": "", "found_at": "", "image_file": ""}
+            if raw is None or isinstance(raw, (str, int, float, bool)):
+                return out
+
+            def get_val(keys: tuple[str, ...]) -> str:
+                for k in keys:
+                    v = raw.get(k) if isinstance(raw, dict) else getattr(raw, k, None)
+                    if isinstance(v, str) and v.strip():
+                        return v.strip()
+                return ""
+
+            t = get_val(("title", "name", "label", "heading", "headline", "clue_title", "display_name"))
+            if t and t != cid:
+                out["title"] = t
+            out["summary"] = get_val(
+                ("summary", "detail", "description", "desc", "text", "note", "memo", "body", "content", "clue_text")
+            )
+            loc = get_val(
+                ("found_at", "location", "room_name", "room_title", "place", "where", "source", "origin", "room_id", "room")
+            )
+            if loc:
+                out["found_at"] = ROOM_NAME_MAP.get(loc, loc)
+            out["image_file"] = get_val(("image_file", "image", "icon_file", "img"))
+            return out
+
+        # [AI 사용 각주] 중후반 수사 컨트롤러 단서 수집 필터링 및 수첩 UI 오버레이 패치에 AI를 활용함.
+        #ai 시작
+        def _collect_midgame_clues(ctrl) -> tuple[list[str], dict[str, Any]]:
+            catalog: dict[str, Any] = {}
+            order: list[str] = []
+
+            # 런타임에 컨트롤러의 방/NPC/문/오브젝트 ID를 동적으로 수집해 단서 목록에서 제외
+            excluded_ids: set[str] = set(ROOM_NAME_MAP.keys()) | {
+                "lobby_a", "lobby_b", "lobby_c",
+                "hall_e1", "hall_e2", "hall_w1", "hall_w2", "hall_x",
+                "banquet", "servant_room", "servants", "servant",
+                "office_a", "office_b",
+                "guest_green", "guest_red", "guest_blue",
+                "basement", "kitchen", "cellar", "garden", "garden_gate", "gate",
+                "clara", "henry", "mercer", "victor", "elena", "marcus", "arthur",
+                "butler", "maid", "guard", "doctor", "guest",
+            }
+            for attr in ("rooms", "npcs", "doors", "props", "exits", "portals"):
+                col = getattr(ctrl, attr, None)
+                if isinstance(col, dict):
+                    for k in col.keys():
+                        if isinstance(k, str):
+                            excluded_ids.add(k.strip())
+                elif isinstance(col, (list, tuple, set)):
+                    for item in col:
+                        if isinstance(item, str):
+                            excluded_ids.add(item.strip())
+                        else:
+                            for id_k in ("room_id", "npc_id", "door_id", "prop_id", "id", "name"):
+                                v = item.get(id_k) if isinstance(item, dict) else getattr(item, id_k, None)
+                                if isinstance(v, str) and v.strip():
+                                    excluded_ids.add(v.strip())
+
+            def is_valid_clue_id(cid: str) -> bool:
+                if not cid:
+                    return False
+                low = cid.lower()
+                if cid in excluded_ids or low in excluded_ids:
+                    return False
+                if low.startswith((
+                    "lobby_", "hall_", "guest_", "office_", "room_",
+                    "door_", "npc_", "gate_", "garden_", "stair_", "spawn_", "bgm_", "sfx_"
+                )):
+                    return False
+                return True
+
+            def ensure_entry(cid: str) -> Any:
+                if cid not in catalog:
+                    fb = FALLBACK_CLUE_META.get(cid, {})
+                    catalog[cid] = type(
+                        "NormalizedClueView",
+                        (),
+                        {
+                            "clue_id": cid,
+                            "title": fb.get("title", cid),
+                            "summary": fb.get("summary", ""),
+                            "detail": fb.get("summary", ""),
+                            "found_at": fb.get("found_at", ""),
+                            "image_file": fb.get("image_file", ""),
+                        },
+                    )()
+                return catalog[cid]
+
+            def register_meta(cid: str, raw: Any) -> None:
+                if not is_valid_clue_id(cid):
+                    return
+                entry = ensure_entry(cid)
+                fields = _extract_fields(cid, raw)
+                if fields["title"] and (not entry.title or entry.title == cid):
+                    entry.title = fields["title"]
+                if fields["summary"] and (not entry.summary or "등록되지 않은" in entry.summary):
+                    entry.summary = fields["summary"]
+                    entry.detail = fields["summary"]
+                if fields["found_at"] and (not entry.found_at or entry.found_at == "미기록"):
+                    entry.found_at = fields["found_at"]
+                if fields["image_file"] and not entry.image_file:
+                    entry.image_file = fields["image_file"]
+
+            def add_cid(cid: str, raw: Any = None) -> None:
+                if not is_valid_clue_id(cid):
+                    return
+                register_meta(cid, raw)
+                if cid not in order:
+                    order.append(cid)
+
+            # 0) 로드된 모듈 및 객체에서 단서 정의 메타데이터 수집
+            for mod_name in ("castle_map_data", "early_clues_flow", "midgame_investigation"):
+                mod = sys.modules.get(mod_name)
+                if mod is None:
+                    continue
+                for attr_name, val in vars(mod).items():
+                    if isinstance(val, dict) and ("CLUE" in attr_name.upper() or "EVIDENCE" in attr_name.upper()):
+                        for k, v in val.items():
+                            if isinstance(k, str):
+                                register_meta(k, v)
+
+            early_flow = getattr(ctrl, "early_flow", None)
+            for root in (ctrl, early_flow, getattr(ctrl, "notebook", None), getattr(early_flow, "notebook", None)):
+                if root is None:
+                    continue
+                try:
+                    root_vars = vars(root)
+                except TypeError:
+                    root_vars = {}
+                for attr_name, val in root_vars.items():
+                    low = attr_name.lower()
+                    if any(w in low for w in ("room", "npc", "door", "prop", "font", "rect", "snow", "anim")):
+                        continue
+                    if isinstance(val, dict):
+                        for k, v in val.items():
+                            if isinstance(k, str):
+                                register_meta(k, v)
+                    elif isinstance(val, (list, tuple)):
+                        for item in val:
+                            cid = _extract_id(item)
+                            if cid:
+                                register_meta(cid, item)
+
+            # 1) 초반 수사 수첩(early_flow.notebook)에서 수집된 단서 추출
+            def extract_notebook(nb: Any) -> None:
+                if nb is None:
+                    return
+                if isinstance(nb, dict):
+                    for k, entry in nb.items():
+                        cid = k.strip() if isinstance(k, str) else _extract_id(entry)
+                        if isinstance(entry, bool):
+                            if entry:
+                                add_cid(cid)
+                        else:
+                            add_cid(cid, entry)
+                    return
+                if isinstance(nb, (list, tuple, set)):
+                    for item in nb:
+                        add_cid(_extract_id(item), item)
+                    return
+
+                for seq_attr in ("clue_order", "order", "collected", "owned", "unlocked", "items", "clues"):
+                    seq = getattr(nb, seq_attr, None)
+                    if isinstance(seq, (list, tuple, set)):
+                        for item in seq:
+                            add_cid(_extract_id(item), item)
+                for col_attr in ("entries", "items", "clues", "records", "catalog", "data"):
+                    col = getattr(nb, col_attr, None)
+                    if isinstance(col, dict):
+                        for k, entry in col.items():
+                            cid = k.strip() if isinstance(k, str) else _extract_id(entry)
+                            if isinstance(entry, bool):
+                                if entry:
+                                    add_cid(cid)
+                            else:
+                                add_cid(cid, entry)
+                    elif isinstance(col, (list, tuple)):
+                        for entry in col:
+                            add_cid(_extract_id(entry), entry)
+
+            if early_flow is not None:
+                extract_notebook(getattr(early_flow, "notebook", None))
+                for attr in ("collected_clues", "owned_clues", "clue_order", "clues"):
+                    col = getattr(early_flow, attr, None)
+                    if isinstance(col, (list, tuple, set)):
+                        for item in col:
+                            add_cid(_extract_id(item), item)
+                    elif isinstance(col, dict):
+                        for k, v in col.items():
+                            if isinstance(k, str) and (not isinstance(v, bool) or v):
+                                add_cid(k.strip(), v)
+
+            # 2) 중반 컨트롤러의 수첩 및 단서/증거/밀서함/열쇠 관련 속성 추출
+            extract_notebook(getattr(ctrl, "notebook", None))
+
+            status_flags = (
+                "collected", "acquired", "found", "obtained", "unlocked",
+                "is_collected", "owned", "discovered", "investigated", "inspected",
+            )
+            try:
+                ctrl_vars = vars(ctrl)
+            except TypeError:
+                ctrl_vars = {}
+
+            for attr_name, val in ctrl_vars.items():
+                low = attr_name.lower()
+                if not any(w in low for w in ("clue", "evidence", "notebook", "inventory", "satchel", "secret")):
+                    continue
+                if any(w in low for w in ("room", "door", "npc", "dialog", "dialogue", "rect", "pos", "spawn", "open", "overlay")):
+                    continue
+
+                if isinstance(val, (list, tuple, set)):
+                    for item in val:
+                        cid = _extract_id(item)
+                        if not is_valid_clue_id(cid):
+                            continue
+                        if isinstance(item, str):
+                            add_cid(cid)
+                        elif isinstance(item, dict):
+                            has_flag = any(f in item for f in status_flags)
+                            if not has_flag or any(bool(item.get(f, False)) for f in status_flags):
+                                add_cid(cid, item)
+                        else:
+                            has_flag = any(hasattr(item, f) for f in status_flags)
+                            if not has_flag or any(bool(getattr(item, f, False)) for f in status_flags):
+                                add_cid(cid, item)
+                elif isinstance(val, dict):
+                    for k, item in val.items():
+                        cid = k.strip() if isinstance(k, str) else _extract_id(item)
+                        if not is_valid_clue_id(cid):
+                            continue
+                        if isinstance(item, bool):
+                            if item:
+                                add_cid(cid)
+                        elif isinstance(item, dict):
+                            has_flag = any(f in item for f in status_flags)
+                            if not has_flag or any(bool(item.get(f, False)) for f in status_flags):
+                                add_cid(cid, item)
+                        elif item is not None:
+                            has_flag = any(hasattr(item, f) for f in status_flags)
+                            if not has_flag or any(bool(getattr(item, f, False)) for f in status_flags):
+                                add_cid(cid, item)
+
+            # 3) 최종 한국어 제목/위치/설명 보정
+            for cid in order:
+                entry = ensure_entry(cid)
+                fb = FALLBACK_CLUE_META.get(cid, {})
+                if (not entry.title or entry.title == cid) and fb.get("title"):
+                    entry.title = fb["title"]
+                if (not entry.summary or "등록되지 않은" in entry.summary) and fb.get("summary"):
+                    entry.summary = fb["summary"]
+                    entry.detail = fb["summary"]
+                if (not entry.found_at or entry.found_at == "미기록") and fb.get("found_at"):
+                    entry.found_at = fb["found_at"]
+                if not entry.image_file and fb.get("image_file"):
+                    entry.image_file = fb["image_file"]
+
+            return order, catalog
+
+        def _get_midgame_overlay(ctrl) -> ClueInventoryOverlay:
+            overlay = getattr(ctrl, "_clue_overlay", None)
+            if overlay is None:
+                f = getattr(ctrl, "font", get_ui_font(19))
+                tf = getattr(ctrl, "title_font", get_ui_font(28, bold=True))
+                overlay = ClueInventoryOverlay(f, tf)
+                ctrl._clue_overlay = overlay
+            return overlay
+
+        @functools.wraps(orig_mid_he)
+        def patched_mid_handle_event(self, event: pygame.event.Event):
+            if getattr(self, "notebook_open", False):
+                order, _ = _collect_midgame_clues(self)
+                overlay = _get_midgame_overlay(self)
+                if overlay.handle_event(event, order):
+                    self.notebook_open = False
+                return None
+
+            letter_open = getattr(getattr(self, "letterbox_overlay", None), "is_open", False)
+            puzzle_open = getattr(getattr(self, "puzzle", None), "is_open", False)
+            if (
+                event.type == pygame.KEYDOWN
+                and event.key in (pygame.K_TAB, pygame.K_i)
+                and not letter_open
+                and not puzzle_open
+            ):
+                self.notebook_open = True
+                return None
+
+            return orig_mid_he(self, event)
+
+        @functools.wraps(orig_mid_draw)
+        def patched_mid_draw(self, screen: pygame.Surface) -> None:
+            was_open = getattr(self, "notebook_open", False)
+            self.notebook_open = False
+            orig_mid_draw(self, screen)
+            self.notebook_open = was_open
+            if was_open:
+                order, catalog = _collect_midgame_clues(self)
+                _get_midgame_overlay(self).draw(screen, order, catalog)
+
+        midgame_cls.handle_event = patched_mid_handle_event
+        midgame_cls.draw = patched_mid_draw
+        midgame_cls._clue_ui_patched = True
+        #ai 끝
+
+    # [AI 사용 각주] 프롤로그 씬 ESC 일시정지 메뉴 오버레이 연동에 AI를 활용함.
+    #ai 시작
     # 프롤로그 씬(HenryDeathScene / PrologueScene / SnowPrologueScene):
     # Tab / ESC 건너뛰기 차단 + ESC 입력 시 일시정지 후 SettingsScreen 표시
     prologue_state = {
@@ -716,3 +1189,4 @@ def apply_ui(ns: dict[str, Any]) -> None:
         scene_cls.update = wrapped_update
         scene_cls.draw = wrapped_draw
         scene_cls._prologue_pause_patched = True
+    #ai 끝

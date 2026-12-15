@@ -138,7 +138,7 @@ class SceneFadeTransition:
         self.fade_in_duration = max(0.05, fade_in_duration)
 
         self.active: bool = False
-        self.phase: str = "idle"  # "idle" | "fade_out" | "hold" | "fade_in"
+        self.phase: str = "idle"
         self.alpha: int = 0
         self._timer: float = 0.0
         self._on_midway: Callable[[], None] | None = None
@@ -162,7 +162,6 @@ class SceneFadeTransition:
         self._midway_called = False
 
     def update(self, dt: float) -> bool:
-        """전환이 완전히 끝나면 True를 반환한다."""
         if not self.active:
             return False
 
@@ -365,11 +364,9 @@ class TitleMenuScene:
 
 
 # ==============================================================================
-# [성채 탐색 씬 - 초반 단서 플로우 / 하인 / 소문 장부 퍼즐 / 영주 대화 / 암전 전환]
+# [성채 탐색 씬]
 # ==============================================================================
 class CastleExplorationScene:
-    """성채 맵 탐색 씬 - early_clues_flow와 연동된 조사·추론·집무실·영주 대화 플로우"""
-
     def __init__(
         self,
         rooms: dict[str, CastleRoomData],
@@ -573,7 +570,6 @@ class CastleExplorationScene:
         return False
 
     def apply_puzzle_result(self, result: PuzzleResult) -> None:
-        """퍼즐 씬 완료 후 결과 처리 - 단서 획득 및 문/방 해금"""
         if result.cleared:
             for clue_id in result.unlocked_clues:
                 self._register_clue(clue_id, found_at=f"퍼즐 ({result.puzzle_id})")
@@ -604,7 +600,6 @@ class CastleExplorationScene:
             self.status_banner = "추론을 보류하고 탐색으로 복귀했습니다."
 
     def _try_edge_transition(self, direction: str) -> PuzzleTrigger | None:
-        """화면 끝 좌우 통로 이동."""
         room = self.current_room
         target: str | None = None
         trigger: PuzzleTrigger | None = None
@@ -1378,6 +1373,14 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
                 running = False
                 continue
 
+            if event.type == pygame.USEREVENT and getattr(event, "action", "") == "demo_return_title":
+                midgame_demo_finished = False
+                midgame_investigation = None
+                prologue_paused = False
+                fade_transition.reset()
+                scene_mode = "title"
+                continue
+
             if event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
                 toggle_fullscreen()
                 continue
@@ -1449,6 +1452,10 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
                         prologue_paused = False
                     elif action == "quit":
                         running = False
+                    continue
+
+                if midgame_investigation.demo_end_shown:
+                    midgame_investigation.handle_event(event)
                     continue
 
                 modal_open = (
@@ -1559,13 +1566,6 @@ def main(assembly_builder: Callable[[pygame.font.Font], GameAssembly] = assemble
                 if not midgame_demo_finished and midgame_investigation.update(dt):
                     midgame_demo_finished = True
                 midgame_investigation.draw(screen)
-                if midgame_demo_finished:
-                    end_banner = font.render(
-                        "2차 수사 데모가 완료되었습니다. (ESC: 설정 / 창 닫기)",
-                        True,
-                        (255, 235, 160),
-                    )
-                    screen.blit(end_banner, (WIDTH // 2 - end_banner.get_width() // 2, 92))
                 if fade_transition.active:
                     fade_transition.update(dt)
                     fade_transition.draw(screen)

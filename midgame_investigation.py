@@ -698,6 +698,10 @@ class MidgameInvestigationController:
         self._line_index: int = 0
         self.typewriter = TypewriterState(chars_per_sec=DEFAULT_CHARS_PER_SEC)
         self.completed: bool = False
+        self.demo_end_shown: bool = False
+        self.demo_end_selected: int = 0
+        self._demo_end_rects: list[pygame.Rect] = []
+        self._demo_end_title_font = pygame.font.SysFont("malgungothic", 36, bold=True)
 
         self._hud_surface = pygame.Surface((WIDTH, 48), pygame.SRCALPHA)
         self._hud_surface.fill((12, 14, 22, 175))
@@ -1152,8 +1156,9 @@ class MidgameInvestigationController:
             self.set_banner("집무실 안의 [잠긴 가방 / 밀서함]을 조사하세요.", 3.5)
             return
 
-        if not self.completed and self.has_clue(CLUE_LOCKED_BAG):
-            self.completed = True
+        if self.has_clue(CLUE_LOCKED_BAG):
+            self.demo_end_shown = True
+            self.demo_end_selected = 0
 
     def _advance_dialogue(self) -> None:
         if not self.is_talking:
@@ -1281,9 +1286,11 @@ class MidgameInvestigationController:
                     if bag_spot.lines:
                         self.start_dialogue(bag_spot.lines)
                     else:
-                        self.completed = True
+                        self.demo_end_shown = True
+                        self.demo_end_selected = 0
                 else:
-                    self.completed = True
+                    self.demo_end_shown = True
+                    self.demo_end_selected = 0
 
     def _update_camera(self, snap: bool = False) -> None:
         world_w = self.current_room.world_w
@@ -1294,7 +1301,33 @@ class MidgameInvestigationController:
         else:
             self.camera_x += (target - self.camera_x) * 0.16
 
+    def _trigger_demo_end_choice(self, idx: int) -> None:
+        if idx == 0:
+            self.completed = True
+            pygame.event.post(pygame.event.Event(pygame.USEREVENT, {"action": "demo_return_title"}))
+        else:
+            self.completed = True
+            pygame.event.post(pygame.event.Event(pygame.QUIT))
+
     def handle_event(self, event: pygame.event.Event) -> None:
+        if self.demo_end_shown:
+            if event.type == pygame.KEYDOWN:
+                if event.key in (pygame.K_UP, pygame.K_w, pygame.K_DOWN, pygame.K_s, pygame.K_LEFT, pygame.K_a, pygame.K_RIGHT, pygame.K_d):
+                    self.demo_end_selected = (self.demo_end_selected + 1) % 2
+                elif event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_e):
+                    self._trigger_demo_end_choice(self.demo_end_selected)
+            elif event.type == pygame.MOUSEMOTION:
+                for idx, rect in enumerate(self._demo_end_rects):
+                    if rect.collidepoint(event.pos):
+                        self.demo_end_selected = idx
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                for idx, rect in enumerate(self._demo_end_rects):
+                    if rect.collidepoint(event.pos):
+                        self.demo_end_selected = idx
+                        self._trigger_demo_end_choice(idx)
+                        break
+            return
+
         if self.completed:
             return
 
@@ -1413,6 +1446,8 @@ class MidgameInvestigationController:
     def update(self, dt: float) -> bool:
         if self.completed:
             return True
+        if self.demo_end_shown:
+            return False
 
         dt = min(dt, 0.05)
         if self.banner_timer > 0.0:
@@ -1421,7 +1456,7 @@ class MidgameInvestigationController:
         if self.letterbox_overlay.is_open and self.letterbox_overlay.scene is not None:
             if hasattr(self.letterbox_overlay.scene, "update"):
                 self.letterbox_overlay.scene.update(dt)
-            return self.completed
+            return False
 
         for anim, _, _ in self._room_extra_animators.get(self.current_room_id, []):
             anim.update(dt)
@@ -1615,6 +1650,40 @@ class MidgameInvestigationController:
 
         screen.blit(self.small_font.render("↑/↓ 단서 선택   I / Tab 수첩 닫기", True, (195, 200, 215)), (panel.x + 24, panel.bottom - 30))
 
+    def _draw_demo_end_modal(self, screen: pygame.Surface) -> None:
+        if not self.demo_end_shown:
+            return
+
+        shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        shade.fill((6, 8, 14, 215))
+        screen.blit(shade, (0, 0))
+
+        box = pygame.Rect(WIDTH // 2 - 350, HEIGHT // 2 - 175, 700, 350)
+        pygame.draw.rect(screen, (24, 26, 36), box, border_radius=12)
+        pygame.draw.rect(screen, (225, 195, 112), box, width=2, border_radius=12)
+
+        main_msg = self._demo_end_title_font.render("데모 버전 플레이가 끝났습니다", True, (252, 238, 196))
+        sub_msg = self.font.render("플레이 해주셔서 감사합니다", True, (218, 226, 242))
+        screen.blit(main_msg, main_msg.get_rect(center=(box.centerx, box.y + 82)))
+        screen.blit(sub_msg, sub_msg.get_rect(center=(box.centerx, box.y + 142)))
+
+        btn_labels = ["타이틀로 돌아가기", "게임 종료"]
+        self._demo_end_rects = []
+        btn_w, btn_h = 240, 48
+        gap = 28
+        total_w = btn_w * 2 + gap
+        start_x = box.centerx - total_w // 2
+        btn_y = box.y + 225
+
+        for idx, label in enumerate(btn_labels):
+            rect = pygame.Rect(start_x + idx * (btn_w + gap), btn_y, btn_w, btn_h)
+            self._demo_end_rects.append(rect)
+            is_sel = idx == self.demo_end_selected
+            pygame.draw.rect(screen, (62, 52, 34) if is_sel else (34, 38, 52), rect, border_radius=8)
+            pygame.draw.rect(screen, (248, 210, 114) if is_sel else (110, 120, 145), rect, width=2 if is_sel else 1, border_radius=8)
+            txt = self.font.render(label, True, (255, 246, 216) if is_sel else (220, 226, 238))
+            screen.blit(txt, txt.get_rect(center=rect.center))
+
     def draw(self, screen: pygame.Surface) -> None:
         room = self.current_room
         cam_x = int(self.camera_x)
@@ -1653,6 +1722,7 @@ class MidgameInvestigationController:
             or self.puzzle.is_open
             or self.notebook_open
             or self.letterbox_overlay.is_open
+            or self.demo_end_shown
         )
         nearest = self._nearest_spot() if not ui_blocked else None
 
@@ -1776,6 +1846,7 @@ class MidgameInvestigationController:
         self.letterbox_overlay.draw(screen)
         self._draw_puzzle_modal(screen)
         self._draw_notebook_modal(screen)
+        self._draw_demo_end_modal(screen)
 
 
 if __name__ == "__main__":
@@ -1799,12 +1870,19 @@ if __name__ == "__main__":
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
+            elif event.type == pygame.USEREVENT and getattr(event, "action", "") == "demo_return_title":
+                controller.demo_end_shown = False
+                controller.completed = False
+                controller.current_room_id = "hall_y"
+                controller.player_x = 545.0
+                controller._update_camera(snap=True)
             elif (
                 event.type == pygame.KEYDOWN
                 and event.key == pygame.K_ESCAPE
                 and not controller.letterbox_overlay.is_open
                 and not controller.puzzle.is_open
                 and not controller.notebook_open
+                and not controller.demo_end_shown
             ):
                 running = False
             else:
